@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Frontend build outputs
+dist/
+frontend/dist/
+frontend/dist-ssr/
+
+# .NET build outputs
+bin/
+obj/
+**/bin/
+**/obj/
+TestResults/
+**/TestResults/
+*.trx
+*.coverage
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+frontend/.env
+frontend/.env.local
+frontend/.env.*.local
+appsettings.Local.json
+**/appsettings.Local.json
+secrets.json
+
+# IDE & editor files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
