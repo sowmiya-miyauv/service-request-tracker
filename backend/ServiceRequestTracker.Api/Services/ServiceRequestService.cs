@@ -9,6 +9,7 @@ namespace ServiceRequestTracker.Api.Services;
 public class ServiceRequestService : IServiceRequestService
 {
     private const string NotFoundMessage = "The requested service request was not found.";
+    private const string ForbiddenMessage = "You do not have permission to access this service request.";
 
     private readonly ApplicationDbContext _dbContext;
 
@@ -19,6 +20,7 @@ public class ServiceRequestService : IServiceRequestService
 
     public async Task<ServiceRequestResponseDto> CreateAsync(
         CreateServiceRequestDto dto,
+        string createdByUserId,
         CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
@@ -28,23 +30,39 @@ public class ServiceRequestService : IServiceRequestService
             Title = dto.Title!.Trim(),
             Description = dto.Description!.Trim(),
             Priority = dto.Priority!.Value,
-            // Server always controls initial status, ID, and UTC timestamps.
+            // Server always controls initial status, ID, owner, and UTC timestamps.
             Status = RequestStatus.Open,
             CreatedAt = now,
-            UpdatedAt = now
+            UpdatedAt = now,
+            CreatedByUserId = createdByUserId
         };
 
         _dbContext.ServiceRequests.Add(entity);
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        return MapToResponseDto(entity);
+        var owner = await _dbContext.Users
+            .AsNoTracking()
+            .Where(u => u.Id == createdByUserId)
+            .Select(u => new { u.FullName, u.Email })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return MapToResponseDto(entity, owner?.FullName, owner?.Email);
     }
 
     public async Task<IReadOnlyList<ServiceRequestResponseDto>> GetAllAsync(
+        string currentUserId,
+        bool isAdmin,
         RequestStatus? statusFilter = null,
         CancellationToken cancellationToken = default)
     {
-        IQueryable<ServiceRequest> query = _dbContext.ServiceRequests.AsNoTracking();
+        IQueryable<ServiceRequest> query = _dbContext.ServiceRequests
+            .AsNoTracking()
+            .Include(r => r.CreatedByUser);
+
+        if (!isAdmin)
+        {
+            query = query.Where(r => r.CreatedByUserId == currentUserId);
+        }
 
         if (statusFilter.HasValue)
         {
@@ -63,20 +81,37 @@ public class ServiceRequestService : IServiceRequestService
                 Priority = r.Priority,
                 Status = r.Status,
                 CreatedAt = r.CreatedAt,
-                UpdatedAt = r.UpdatedAt
+                UpdatedAt = r.UpdatedAt,
+                CreatedByUserId = r.CreatedByUserId,
+                CreatedByName = r.CreatedByUser != null ? r.CreatedByUser.FullName : null,
+                CreatedByEmail = r.CreatedByUser != null ? r.CreatedByUser.Email : null
             })
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<ServiceRequestResponseDto?> GetByIdAsync(
+    public async Task<ServiceResult<ServiceRequestResponseDto>> GetByIdAsync(
         int id,
+        string currentUserId,
+        bool isAdmin,
         CancellationToken cancellationToken = default)
     {
         var entity = await _dbContext.ServiceRequests
             .AsNoTracking()
+            .Include(r => r.CreatedByUser)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
-        return entity is null ? null : MapToResponseDto(entity);
+        if (entity is null)
+        {
+            return ServiceResult<ServiceRequestResponseDto>.NotFound(NotFoundMessage);
+        }
+
+        if (!isAdmin && !string.Equals(entity.CreatedByUserId, currentUserId, StringComparison.Ordinal))
+        {
+            return ServiceResult<ServiceRequestResponseDto>.Forbidden(ForbiddenMessage);
+        }
+
+        return ServiceResult<ServiceRequestResponseDto>.Success(
+            MapToResponseDto(entity, entity.CreatedByUser?.FullName, entity.CreatedByUser?.Email));
     }
 
     public async Task<ServiceResult<ServiceRequestResponseDto>> UpdateStatusAsync(
@@ -85,6 +120,7 @@ public class ServiceRequestService : IServiceRequestService
         CancellationToken cancellationToken = default)
     {
         var entity = await _dbContext.ServiceRequests
+            .Include(r => r.CreatedByUser)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
         if (entity is null)
@@ -103,7 +139,8 @@ public class ServiceRequestService : IServiceRequestService
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
-        return ServiceResult<ServiceRequestResponseDto>.Success(MapToResponseDto(entity));
+        return ServiceResult<ServiceRequestResponseDto>.Success(
+            MapToResponseDto(entity, entity.CreatedByUser?.FullName, entity.CreatedByUser?.Email));
     }
 
     private static string? ValidateStatusTransition(RequestStatus currentStatus, RequestStatus targetStatus)
@@ -127,7 +164,10 @@ public class ServiceRequestService : IServiceRequestService
         };
     }
 
-    private static ServiceRequestResponseDto MapToResponseDto(ServiceRequest entity) => new()
+    private static ServiceRequestResponseDto MapToResponseDto(
+        ServiceRequest entity,
+        string? createdByName,
+        string? createdByEmail) => new()
     {
         Id = entity.Id,
         Title = entity.Title,
@@ -135,6 +175,9 @@ public class ServiceRequestService : IServiceRequestService
         Priority = entity.Priority,
         Status = entity.Status,
         CreatedAt = entity.CreatedAt,
-        UpdatedAt = entity.UpdatedAt
+        UpdatedAt = entity.UpdatedAt,
+        CreatedByUserId = entity.CreatedByUserId,
+        CreatedByName = createdByName,
+        CreatedByEmail = createdByEmail
     };
 }

@@ -1,4 +1,7 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ServiceRequestTracker.Api.Constants;
 using ServiceRequestTracker.Api.DTOs;
 using ServiceRequestTracker.Api.Enums;
 using ServiceRequestTracker.Api.Services;
@@ -6,12 +9,12 @@ using ServiceRequestTracker.Api.Services;
 namespace ServiceRequestTracker.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/requests")]
 [Produces("application/json", "application/problem+json")]
 public class ServiceRequestsController : ControllerBase
 {
     private const string InvalidStatusMessage = "Status must be Open, InProgress or Resolved.";
-    private const string NotFoundMessage = "The requested service request was not found.";
 
     private readonly IServiceRequestService _service;
 
@@ -21,23 +24,49 @@ public class ServiceRequestsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Roles = Roles.Employee)]
     [ProducesResponseType(typeof(ServiceRequestResponseDto), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     public async Task<ActionResult<ServiceRequestResponseDto>> Create(
         [FromBody] CreateServiceRequestDto dto,
         CancellationToken cancellationToken)
     {
-        var created = await _service.CreateAsync(dto, cancellationToken);
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Unauthorized(new ProblemDetails
+            {
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Unauthorized",
+                Detail = "Authentication is required to create a service request."
+            });
+        }
+
+        var created = await _service.CreateAsync(dto, userId, cancellationToken);
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
     [HttpGet]
     [ProducesResponseType(typeof(IReadOnlyList<ServiceRequestResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<IReadOnlyList<ServiceRequestResponseDto>>> GetAll(
         [FromQuery] string? status = null,
         CancellationToken cancellationToken = default)
     {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Unauthorized(new ProblemDetails
+            {
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Unauthorized",
+                Detail = "Authentication is required to view service requests."
+            });
+        }
+
         RequestStatus? parsedStatus = null;
 
         // Parse query parameter manually so numeric values like ?status=0 are rejected cleanly.
@@ -52,34 +81,59 @@ public class ServiceRequestsController : ControllerBase
             parsedStatus = validated;
         }
 
-        var requests = await _service.GetAllAsync(parsedStatus, cancellationToken);
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var requests = await _service.GetAllAsync(userId, isAdmin, parsedStatus, cancellationToken);
         return Ok(requests);
     }
 
     [HttpGet("{id:int}")]
     [ProducesResponseType(typeof(ServiceRequestResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ServiceRequestResponseDto>> GetById(
         int id,
         CancellationToken cancellationToken)
     {
-        var request = await _service.GetByIdAsync(id, cancellationToken);
-        if (request is null)
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
         {
-            return NotFound(new ProblemDetails
+            return Unauthorized(new ProblemDetails
             {
-                Status = StatusCodes.Status404NotFound,
-                Title = "Not Found",
-                Detail = NotFoundMessage
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Unauthorized",
+                Detail = "Authentication is required to view this service request."
             });
         }
 
-        return Ok(request);
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var result = await _service.GetByIdAsync(id, userId, isAdmin, cancellationToken);
+
+        return result.Status switch
+        {
+            ServiceResultStatus.Success => Ok(result.Data),
+            ServiceResultStatus.NotFound => NotFound(new ProblemDetails
+            {
+                Status = StatusCodes.Status404NotFound,
+                Title = "Not Found",
+                Detail = result.ErrorMessage
+            }),
+            ServiceResultStatus.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Status = StatusCodes.Status403Forbidden,
+                Title = "Forbidden",
+                Detail = result.ErrorMessage
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
     }
 
     [HttpPatch("{id:int}/status")]
+    [Authorize(Roles = Roles.Admin)]
     [ProducesResponseType(typeof(ServiceRequestResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ServiceRequestResponseDto>> UpdateStatus(
         int id,

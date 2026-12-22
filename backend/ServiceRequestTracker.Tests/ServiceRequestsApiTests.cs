@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -11,24 +12,33 @@ namespace ServiceRequestTracker.Tests;
 public class ServiceRequestsApiTests : IDisposable
 {
     private readonly CustomWebApplicationFactory _factory;
-    private readonly HttpClient _client;
+    private readonly HttpClient _employeeClient;
+    private readonly HttpClient _adminClient;
 
     public ServiceRequestsApiTests()
     {
         _factory = new CustomWebApplicationFactory();
-        _client = _factory.CreateClient();
+        _employeeClient = _factory.CreateClient();
+        _adminClient = _factory.CreateClient();
+
+        var employeeToken = RegisterAndGetTokenAsync(_employeeClient, "Alice Employee", "alice@test.local", "Password123").GetAwaiter().GetResult();
+        _employeeClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", employeeToken);
+
+        var adminToken = LoginAndGetTokenAsync(_adminClient, CustomWebApplicationFactory.TestAdminEmail, CustomWebApplicationFactory.TestAdminPassword).GetAwaiter().GetResult();
+        _adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
     }
 
     public void Dispose()
     {
-        _client.Dispose();
+        _employeeClient.Dispose();
+        _adminClient.Dispose();
         _factory.Dispose();
     }
 
     [Fact]
     public async Task GetAll_WhenDatabaseIsEmpty_ReturnsEmptyArray()
     {
-        var response = await _client.GetAsync("/api/requests");
+        var response = await _employeeClient.GetAsync("/api/requests");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var items = await response.Content.ReadFromJsonAsync<List<JsonElement>>();
@@ -37,16 +47,17 @@ public class ServiceRequestsApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Create_ValidRequest_ReturnsCreatedWithLocationAndOpenStatus()
+    public async Task Create_ValidRequest_ReturnsCreatedWithLocationOwnerAndOpenStatus()
     {
         var payload = new
         {
             title = "  Laptop not working  ",
             description = "  The laptop is not turning on.  ",
-            priority = "High"
+            priority = "High",
+            createdByUserId = "spoofed-user-id"
         };
 
-        var response = await _client.PostAsJsonAsync("/api/requests", payload);
+        var response = await _employeeClient.PostAsJsonAsync("/api/requests", payload);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.NotNull(response.Headers.Location);
@@ -57,6 +68,9 @@ public class ServiceRequestsApiTests : IDisposable
         Assert.Equal("The laptop is not turning on.", body.GetProperty("description").GetString());
         Assert.Equal("High", body.GetProperty("priority").GetString());
         Assert.Equal("Open", body.GetProperty("status").GetString());
+        Assert.NotEqual("spoofed-user-id", body.GetProperty("createdByUserId").GetString());
+        Assert.Equal("Alice Employee", body.GetProperty("createdByName").GetString());
+        Assert.Equal("alice@test.local", body.GetProperty("createdByEmail").GetString());
         Assert.EndsWith("Z", body.GetProperty("createdAt").GetString());
         Assert.EndsWith("Z", body.GetProperty("updatedAt").GetString());
 
@@ -78,7 +92,7 @@ public class ServiceRequestsApiTests : IDisposable
             updatedAt = fakeTimestamp
         };
 
-        var response = await _client.PostAsJsonAsync("/api/requests", payload);
+        var response = await _employeeClient.PostAsJsonAsync("/api/requests", payload);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -100,7 +114,7 @@ public class ServiceRequestsApiTests : IDisposable
             priority = "Low"
         };
 
-        var response = await _client.PostAsJsonAsync("/api/requests", payload);
+        var response = await _employeeClient.PostAsJsonAsync("/api/requests", payload);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
@@ -118,7 +132,7 @@ public class ServiceRequestsApiTests : IDisposable
             priority = "Low"
         };
 
-        var response = await _client.PostAsJsonAsync("/api/requests", payload);
+        var response = await _employeeClient.PostAsJsonAsync("/api/requests", payload);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -136,7 +150,7 @@ public class ServiceRequestsApiTests : IDisposable
             priority = "Medium"
         };
 
-        var response = await _client.PostAsJsonAsync("/api/requests", payload);
+        var response = await _employeeClient.PostAsJsonAsync("/api/requests", payload);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
@@ -154,7 +168,7 @@ public class ServiceRequestsApiTests : IDisposable
             priority = "High"
         };
 
-        var response = await _client.PostAsJsonAsync("/api/requests", payload);
+        var response = await _employeeClient.PostAsJsonAsync("/api/requests", payload);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -168,7 +182,7 @@ public class ServiceRequestsApiTests : IDisposable
     public async Task Create_MissingInvalidOrNumericPriority_ReturnsBadRequest(string json)
     {
         var content = new StringContent(json, Encoding.UTF8, "application/json");
-        var response = await _client.PostAsync("/api/requests", content);
+        var response = await _employeeClient.PostAsync("/api/requests", content);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
@@ -182,7 +196,7 @@ public class ServiceRequestsApiTests : IDisposable
     public async Task Create_MalformedJson_ReturnsBadRequestWithoutStackTrace()
     {
         var content = new StringContent("{ invalid json", Encoding.UTF8, "application/json");
-        var response = await _client.PostAsync("/api/requests", content);
+        var response = await _employeeClient.PostAsync("/api/requests", content);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var body = await response.Content.ReadAsStringAsync();
@@ -190,12 +204,12 @@ public class ServiceRequestsApiTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateStatus_OpenToInProgress_SucceedsAndUpdatesTimestamp()
+    public async Task UpdateStatus_ByAdmin_OpenToInProgress_SucceedsAndUpdatesTimestamp()
     {
         var created = await CreateSampleRequestAsync("Monitor flickering", "External monitor blinks.", "Medium");
         await Task.Delay(15);
 
-        var response = await _client.PatchAsJsonAsync(
+        var response = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "InProgress" });
 
@@ -206,16 +220,16 @@ public class ServiceRequestsApiTests : IDisposable
     }
 
     [Fact]
-    public async Task UpdateStatus_InProgressToResolved_Succeeds()
+    public async Task UpdateStatus_ByAdmin_InProgressToResolved_Succeeds()
     {
         var created = await CreateSampleRequestAsync("Software install", "Install Visual Studio Code.", "Low");
 
-        var toInProgress = await _client.PatchAsJsonAsync(
+        var toInProgress = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "InProgress" });
         Assert.Equal(HttpStatusCode.OK, toInProgress.StatusCode);
 
-        var toResolved = await _client.PatchAsJsonAsync(
+        var toResolved = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "Resolved" });
 
@@ -229,7 +243,7 @@ public class ServiceRequestsApiTests : IDisposable
     {
         var created = await CreateSampleRequestAsync("Keyboard issue", "Spacebar stuck.", "High");
 
-        var response = await _client.PatchAsJsonAsync(
+        var response = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "Resolved" });
 
@@ -244,50 +258,42 @@ public class ServiceRequestsApiTests : IDisposable
     {
         var created = await CreateSampleRequestAsync("Email access", "Cannot open shared mailbox.", "Medium");
 
-        // Open -> Open
-        var openToOpen = await _client.PatchAsJsonAsync(
+        var openToOpen = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "Open" });
         Assert.Equal(HttpStatusCode.BadRequest, openToOpen.StatusCode);
 
-        // Move to InProgress
-        var toInProgress = await _client.PatchAsJsonAsync(
+        var toInProgress = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "InProgress" });
         Assert.Equal(HttpStatusCode.OK, toInProgress.StatusCode);
 
-        // InProgress -> Open
-        var backToOpen = await _client.PatchAsJsonAsync(
+        var backToOpen = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "Open" });
         Assert.Equal(HttpStatusCode.BadRequest, backToOpen.StatusCode);
 
-        // InProgress -> InProgress
-        var sameInProgress = await _client.PatchAsJsonAsync(
+        var sameInProgress = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "InProgress" });
         Assert.Equal(HttpStatusCode.BadRequest, sameInProgress.StatusCode);
 
-        // Move to Resolved
-        var toResolved = await _client.PatchAsJsonAsync(
+        var toResolved = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "Resolved" });
         Assert.Equal(HttpStatusCode.OK, toResolved.StatusCode);
 
-        // Resolved -> InProgress
-        var backToInProgress = await _client.PatchAsJsonAsync(
+        var backToInProgress = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "InProgress" });
         Assert.Equal(HttpStatusCode.BadRequest, backToInProgress.StatusCode);
 
-        // Resolved -> Open
-        var resolvedToOpen = await _client.PatchAsJsonAsync(
+        var resolvedToOpen = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "Open" });
         Assert.Equal(HttpStatusCode.BadRequest, resolvedToOpen.StatusCode);
 
-        // Resolved -> Resolved
-        var sameResolved = await _client.PatchAsJsonAsync(
+        var sameResolved = await _adminClient.PatchAsJsonAsync(
             $"/api/requests/{created.Id}/status",
             new { status = "Resolved" });
         Assert.Equal(HttpStatusCode.BadRequest, sameResolved.StatusCode);
@@ -303,7 +309,7 @@ public class ServiceRequestsApiTests : IDisposable
         var created = await CreateSampleRequestAsync("Printer jam", "Floor 2 printer jammed.", "Low");
 
         var content = new StringContent(json, Encoding.UTF8, "application/json");
-        var response = await _client.PatchAsync($"/api/requests/{created.Id}/status", content);
+        var response = await _adminClient.PatchAsync($"/api/requests/{created.Id}/status", content);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -311,7 +317,7 @@ public class ServiceRequestsApiTests : IDisposable
     [Fact]
     public async Task UpdateStatus_NonexistentRequest_ReturnsNotFound()
     {
-        var response = await _client.PatchAsJsonAsync(
+        var response = await _adminClient.PatchAsJsonAsync(
             "/api/requests/99999/status",
             new { status = "InProgress" });
 
@@ -324,7 +330,7 @@ public class ServiceRequestsApiTests : IDisposable
     [Fact]
     public async Task GetById_NonexistentRequest_ReturnsNotFound()
     {
-        var response = await _client.GetAsync("/api/requests/99999");
+        var response = await _employeeClient.GetAsync("/api/requests/99999");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -340,28 +346,27 @@ public class ServiceRequestsApiTests : IDisposable
         await Task.Delay(10);
         var fourth = await CreateSampleRequestAsync("Fourth request", "Newest open item.", "High");
 
-        await _client.PatchAsJsonAsync($"/api/requests/{second.Id}/status", new { status = "InProgress" });
-        await _client.PatchAsJsonAsync($"/api/requests/{third.Id}/status", new { status = "InProgress" });
-        await _client.PatchAsJsonAsync($"/api/requests/{third.Id}/status", new { status = "Resolved" });
+        await _adminClient.PatchAsJsonAsync($"/api/requests/{second.Id}/status", new { status = "InProgress" });
+        await _adminClient.PatchAsJsonAsync($"/api/requests/{third.Id}/status", new { status = "InProgress" });
+        await _adminClient.PatchAsJsonAsync($"/api/requests/{third.Id}/status", new { status = "Resolved" });
 
-        var openItems = await _client.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=Open");
+        var openItems = await _employeeClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=Open");
         Assert.NotNull(openItems);
         Assert.Equal(2, openItems.Count);
         Assert.Equal(fourth.Id, openItems[0].GetProperty("id").GetInt32());
         Assert.Equal(first.Id, openItems[1].GetProperty("id").GetInt32());
 
-        var inProgressItems = await _client.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=InProgress");
+        var inProgressItems = await _employeeClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=InProgress");
         Assert.NotNull(inProgressItems);
         Assert.Single(inProgressItems);
         Assert.Equal(second.Id, inProgressItems[0].GetProperty("id").GetInt32());
 
-        var resolvedItems = await _client.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=Resolved");
+        var resolvedItems = await _employeeClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=Resolved");
         Assert.NotNull(resolvedItems);
         Assert.Single(resolvedItems);
         Assert.Equal(third.Id, resolvedItems[0].GetProperty("id").GetInt32());
 
-        // Case-insensitive query string matching follows standard ASP.NET Core conventions.
-        var caseInsensitive = await _client.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=inprogress");
+        var caseInsensitive = await _employeeClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?status=inprogress");
         Assert.NotNull(caseInsensitive);
         Assert.Single(caseInsensitive);
     }
@@ -374,7 +379,7 @@ public class ServiceRequestsApiTests : IDisposable
     [InlineData("?status=Open,Resolved")]
     public async Task GetAll_UnsupportedStatusFilter_ReturnsBadRequest(string queryString)
     {
-        var response = await _client.GetAsync($"/api/requests{queryString}");
+        var response = await _employeeClient.GetAsync($"/api/requests{queryString}");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -384,7 +389,7 @@ public class ServiceRequestsApiTests : IDisposable
         string description,
         string priority)
     {
-        var response = await _client.PostAsJsonAsync("/api/requests", new
+        var response = await _employeeClient.PostAsJsonAsync("/api/requests", new
         {
             title,
             description,
@@ -403,5 +408,25 @@ public class ServiceRequestsApiTests : IDisposable
             CreatedAt = json.GetProperty("createdAt").GetDateTime(),
             UpdatedAt = json.GetProperty("updatedAt").GetDateTime()
         };
+    }
+
+    private static async Task<string> RegisterAndGetTokenAsync(
+        HttpClient client,
+        string fullName,
+        string email,
+        string password)
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/register", new { fullName, email, password });
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return body.GetProperty("accessToken").GetString()!;
+    }
+
+    private static async Task<string> LoginAndGetTokenAsync(HttpClient client, string email, string password)
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/login", new { email, password });
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return body.GetProperty("accessToken").GetString()!;
     }
 }

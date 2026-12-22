@@ -16,13 +16,20 @@ function formatTimestamp(value) {
   }).format(date);
 }
 
+const PROGRESS_LABELS = {
+  Open: 'Awaiting review',
+  InProgress: 'In progress',
+  Resolved: 'Completed',
+};
+
 export default function RequestTable({
   requests,
   loading,
   selectedFilter,
-  updatingIds,
+  updatingIds = {},
   onUpdateStatus,
   totalCount,
+  isAdmin = false,
 }) {
   if (loading && requests.length === 0) {
     return (
@@ -48,7 +55,9 @@ export default function RequestTable({
         <p className="mt-1 max-w-sm text-sm text-slate-500">
           {isFiltered
             ? `There are currently no requests with status ${filterLabel}. Try selecting another filter.`
-            : 'Click "New Request" above to submit your first internal service request.'}
+            : isAdmin
+              ? 'No employees have submitted service requests yet.'
+              : 'Click "New Request" above to submit your first internal service request.'}
         </p>
       </div>
     );
@@ -62,12 +71,17 @@ export default function RequestTable({
             <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium text-slate-600">
               ID
             </th>
-            <th scope="col" className="min-w-[200px] px-4 py-3 font-medium text-slate-600">
+            <th scope="col" className="min-w-[180px] px-4 py-3 font-medium text-slate-600">
               Title
             </th>
-            <th scope="col" className="min-w-[240px] px-4 py-3 font-medium text-slate-600">
+            <th scope="col" className="min-w-[220px] px-4 py-3 font-medium text-slate-600">
               Description
             </th>
+            {isAdmin && (
+              <th scope="col" className="min-w-[160px] px-4 py-3 font-medium text-slate-600">
+                Requested By
+              </th>
+            )}
             <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium text-slate-600">
               Priority
             </th>
@@ -84,7 +98,7 @@ export default function RequestTable({
               scope="col"
               className="whitespace-nowrap px-4 py-3 text-right font-medium text-slate-600"
             >
-              Actions
+              {isAdmin ? 'Actions' : 'Progress'}
             </th>
           </tr>
         </thead>
@@ -103,6 +117,22 @@ export default function RequestTable({
                     {request.description}
                   </p>
                 </td>
+                {isAdmin && (
+                  <td className="px-4 py-3.5 text-xs">
+                    {request.createdByName || request.createdByEmail ? (
+                      <div>
+                        <p className="font-medium text-slate-800">
+                          {request.createdByName || 'Employee'}
+                        </p>
+                        {request.createdByEmail && (
+                          <p className="text-slate-500">{request.createdByEmail}</p>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="italic text-slate-400">Legacy record</span>
+                    )}
+                  </td>
+                )}
                 <td className="whitespace-nowrap px-4 py-3.5">
                   <PriorityBadge priority={request.priority} />
                 </td>
@@ -116,30 +146,38 @@ export default function RequestTable({
                   {formatTimestamp(request.updatedAt)}
                 </td>
                 <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                  {request.status === 'Open' && (
-                    <button
-                      type="button"
-                      disabled={isUpdating}
-                      onClick={() => onUpdateStatus(request.id, 'InProgress')}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {isUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {isUpdating ? 'Updating...' : 'Start Progress'}
-                    </button>
-                  )}
-                  {request.status === 'InProgress' && (
-                    <button
-                      type="button"
-                      disabled={isUpdating}
-                      onClick={() => onUpdateStatus(request.id, 'Resolved')}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-green-200 bg-green-50 px-3 py-1.5 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {isUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      {isUpdating ? 'Updating...' : 'Resolve'}
-                    </button>
-                  )}
-                  {request.status === 'Resolved' && (
-                    <span className="text-xs text-slate-400">Completed</span>
+                  {isAdmin ? (
+                    <>
+                      {request.status === 'Open' && (
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => onUpdateStatus(request.id, 'InProgress')}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          {isUpdating ? 'Updating...' : 'Start Progress'}
+                        </button>
+                      )}
+                      {request.status === 'InProgress' && (
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => onUpdateStatus(request.id, 'Resolved')}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-green-200 bg-green-50 px-3 py-1.5 text-xs font-medium text-green-700 transition-colors hover:bg-green-100 focus:outline-none focus:ring-2 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          {isUpdating ? 'Updating...' : 'Resolve'}
+                        </button>
+                      )}
+                      {request.status === 'Resolved' && (
+                        <span className="text-xs text-slate-400">Completed</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-500">
+                      {PROGRESS_LABELS[request.status] || request.status}
+                    </span>
                   )}
                 </td>
               </tr>

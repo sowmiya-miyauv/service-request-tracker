@@ -1,5 +1,65 @@
-import Dashboard from './pages/Dashboard';
+import { useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import ProtectedRoute from './components/ProtectedRoute';
+import { expireSession, restoreSession } from './features/auth/authSlice';
+import AdminDashboard from './pages/AdminDashboard';
+import EmployeeDashboard from './pages/EmployeeDashboard';
+import LoginPage from './pages/LoginPage';
+import RegisterPage from './pages/RegisterPage';
+import UnauthorizedPage from './pages/UnauthorizedPage';
+import { setUnauthorizedHandler } from './services/apiClient';
+
+function HomeRedirect() {
+  const { user, initialized } = useSelector((state) => state.auth);
+  if (!initialized) return null;
+  if (!user) return <Navigate to="/login" replace />;
+  return <Navigate to={user.role === 'Admin' ? '/admin' : '/employee'} replace />;
+}
 
 export default function App() {
-  return <Dashboard />;
+  const dispatch = useDispatch();
+
+  useEffect(() => {
+    setUnauthorizedHandler((message) => {
+      dispatch(expireSession(message));
+    });
+
+    dispatch(restoreSession());
+
+    return () => {
+      setUnauthorizedHandler(null);
+    };
+  }, [dispatch]);
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<HomeRedirect />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/unauthorized" element={<UnauthorizedPage />} />
+
+        <Route
+          path="/employee"
+          element={
+            <ProtectedRoute allowedRoles={['Employee']}>
+              <EmployeeDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute allowedRoles={['Admin']}>
+              <AdminDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route path="*" element={<HomeRedirect />} />
+      </Routes>
+    </BrowserRouter>
+  );
 }

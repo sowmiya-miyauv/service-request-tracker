@@ -7,6 +7,7 @@ public enum ServiceResultStatus
 {
     Success,
     NotFound,
+    Forbidden,
     ValidationError
 }
 
@@ -17,13 +18,31 @@ public record ServiceResult<T>(
 {
     public static ServiceResult<T> Success(T data) => new(ServiceResultStatus.Success, data);
     public static ServiceResult<T> NotFound(string message) => new(ServiceResultStatus.NotFound, default, message);
+    public static ServiceResult<T> Forbidden(string message) => new(ServiceResultStatus.Forbidden, default, message);
     public static ServiceResult<T> Invalid(string message) => new(ServiceResultStatus.ValidationError, default, message);
 }
 
 public interface IServiceRequestService
 {
-    Task<ServiceRequestResponseDto> CreateAsync(CreateServiceRequestDto dto, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<ServiceRequestResponseDto>> GetAllAsync(RequestStatus? statusFilter = null, CancellationToken cancellationToken = default);
-    Task<ServiceRequestResponseDto?> GetByIdAsync(int id, CancellationToken cancellationToken = default);
-    Task<ServiceResult<ServiceRequestResponseDto>> UpdateStatusAsync(int id, RequestStatus newStatus, CancellationToken cancellationToken = default);
+    Task<ServiceRequestResponseDto> CreateAsync(
+        CreateServiceRequestDto dto,
+        string createdByUserId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<ServiceRequestResponseDto>> GetAllAsync(
+        string currentUserId,
+        bool isAdmin,
+        RequestStatus? statusFilter = null,
+        CancellationToken cancellationToken = default);
+
+    Task<ServiceResult<ServiceRequestResponseDto>> GetByIdAsync(
+        int id,
+        string currentUserId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default);
+
+    Task<ServiceResult<ServiceRequestResponseDto>> UpdateStatusAsync(
+        int id,
+        RequestStatus newStatus,
+        CancellationToken cancellationToken = default);
 }

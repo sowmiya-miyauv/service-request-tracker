@@ -1,10 +1,11 @@
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using ServiceRequestTracker.Api.Models;
 
 namespace ServiceRequestTracker.Api.Data;
 
-public class ApplicationDbContext : DbContext
+public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 {
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
         : base(options)
@@ -16,6 +17,13 @@ public class ApplicationDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+
+        modelBuilder.Entity<ApplicationUser>(entity =>
+        {
+            entity.Property(u => u.FullName)
+                .IsRequired()
+                .HasMaxLength(100);
+        });
 
         // Ensure timestamps read back from MySQL or SQLite retain DateTimeKind.Utc so JSON includes 'Z'.
         var utcDateTimeConverter = new ValueConverter<DateTime, DateTime>(
@@ -57,8 +65,17 @@ public class ApplicationDbContext : DbContext
                 .IsRequired()
                 .HasConversion(utcDateTimeConverter);
 
+            entity.Property(e => e.CreatedByUserId)
+                .HasMaxLength(255);
+
+            entity.HasOne(e => e.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(e => e.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             entity.HasIndex(e => e.Status);
             entity.HasIndex(e => e.CreatedAt);
+            entity.HasIndex(e => e.CreatedByUserId);
         });
     }
 }

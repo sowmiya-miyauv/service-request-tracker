@@ -1,59 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, RefreshCw, X } from 'lucide-react';
 import Header from '../components/Header';
 import SummaryCards from '../components/SummaryCards';
-import RequestForm from '../components/RequestForm';
 import RequestFilters from '../components/RequestFilters';
 import RequestTable from '../components/RequestTable';
 import ErrorMessage from '../components/ErrorMessage';
+import { logout } from '../features/auth/authSlice';
 import {
-  clearCreateErrors,
   clearMessages,
-  createServiceRequest,
   fetchRequests,
   updateServiceRequestStatus,
 } from '../features/requests/requestsSlice';
 
-export default function Dashboard() {
+export default function AdminDashboard() {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const { user } = useSelector((state) => state.auth);
   const {
     items,
     summary,
     selectedFilter,
     loading,
-    creating,
     updatingIds,
     error,
-    createError,
-    createFieldErrors,
     successMessage,
   } = useSelector((state) => state.requests);
-
-  const [isFormOpen, setIsFormOpen] = useState(false);
 
   useEffect(() => {
     dispatch(fetchRequests('All'));
   }, [dispatch]);
-
-  const handleToggleForm = () => {
-    dispatch(clearCreateErrors());
-    setIsFormOpen((prev) => !prev);
-  };
-
-  const handleCancelForm = () => {
-    dispatch(clearCreateErrors());
-    setIsFormOpen(false);
-  };
-
-  const handleCreateRequest = async (payload) => {
-    const result = await dispatch(createServiceRequest(payload));
-    if (createServiceRequest.fulfilled.match(result)) {
-      setIsFormOpen(false);
-      return true;
-    }
-    return false;
-  };
 
   const handleFilterChange = (filter) => {
     dispatch(clearMessages());
@@ -68,9 +45,18 @@ export default function Dashboard() {
     dispatch(fetchRequests(selectedFilter));
   };
 
+  const handleLogout = () => {
+    dispatch(logout());
+    navigate('/login', { replace: true });
+  };
+
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header onNewRequest={handleToggleForm} isFormOpen={isFormOpen} />
+      <Header
+        subtitle="Admin console — review employee requests and manage status transitions"
+        user={user}
+        onLogout={handleLogout}
+      />
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         {successMessage && (
@@ -101,16 +87,6 @@ export default function Dashboard() {
 
         <SummaryCards summary={summary} />
 
-        {isFormOpen && (
-          <RequestForm
-            onSubmit={handleCreateRequest}
-            onCancel={handleCancelForm}
-            submitting={creating}
-            serverError={createError}
-            serverFieldErrors={createFieldErrors}
-          />
-        )}
-
         <section className="rounded-lg border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <RequestFilters
@@ -140,6 +116,7 @@ export default function Dashboard() {
             updatingIds={updatingIds}
             onUpdateStatus={handleUpdateStatus}
             totalCount={summary.total}
+            isAdmin
           />
         </section>
       </main>

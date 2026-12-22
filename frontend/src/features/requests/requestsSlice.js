@@ -5,6 +5,7 @@ import {
   getRequests as getRequestsApi,
   updateRequestStatus as updateRequestStatusApi,
 } from '../../services/requestApi';
+import { expireSession, logout } from '../auth/authSlice';
 
 function computeSummary(allRequests) {
   return allRequests.reduce(
@@ -148,7 +149,9 @@ const requestsSlice = createSlice({
       .addCase(updateServiceRequestStatus.rejected, (state, action) => {
         delete state.updatingIds[action.meta.arg.id];
         state.error = action.payload?.message || 'Failed to update request status.';
-      });
+      })
+      .addCase(logout, () => initialState)
+      .addCase(expireSession, () => initialState);
   },
 });
 
