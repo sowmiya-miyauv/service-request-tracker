@@ -1,4 +1,5 @@
 import { Inbox, Loader2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import PriorityBadge from './PriorityBadge';
 import StatusBadge from './StatusBadge';
 
@@ -26,6 +27,8 @@ export default function RequestTable({
   requests,
   loading,
   selectedFilter,
+  selectedCategoryId = 'All',
+  searchQuery = '',
   updatingIds = {},
   onUpdateStatus,
   totalCount,
@@ -41,7 +44,9 @@ export default function RequestTable({
   }
 
   if (requests.length === 0) {
-    const isFiltered = selectedFilter !== 'All' && totalCount > 0;
+    const hasSearch = typeof searchQuery === 'string' && searchQuery.trim() !== '';
+    const isFiltered =
+      (selectedFilter !== 'All' || selectedCategoryId !== 'All' || hasSearch) && totalCount > 0;
     const filterLabel = selectedFilter === 'InProgress' ? 'In Progress' : selectedFilter;
 
     return (
@@ -50,11 +55,17 @@ export default function RequestTable({
           <Inbox className="h-6 w-6" aria-hidden="true" />
         </div>
         <h3 className="mt-3 text-sm font-semibold text-slate-900">
-          {isFiltered ? `No ${filterLabel} requests` : 'No service requests yet'}
+          {isFiltered ? 'No matching requests' : 'No service requests yet'}
         </h3>
         <p className="mt-1 max-w-sm text-sm text-slate-500">
           {isFiltered
-            ? `There are currently no requests with status ${filterLabel}. Try selecting another filter.`
+            ? hasSearch
+              ? `No requests matched ticket search "${searchQuery.trim()}" with the current filters.`
+              : selectedFilter !== 'All' && selectedCategoryId !== 'All'
+                ? `There are no ${filterLabel} requests in the selected category.`
+                : selectedCategoryId !== 'All'
+                  ? 'There are no requests in the selected category.'
+                  : `There are currently no requests with status ${filterLabel}. Try selecting another filter.`
             : isAdmin
               ? 'No employees have submitted service requests yet.'
               : 'Click "New Request" above to submit your first internal service request.'}
@@ -69,13 +80,16 @@ export default function RequestTable({
         <thead className="bg-slate-50">
           <tr>
             <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium text-slate-600">
-              ID
+              Ticket #
             </th>
             <th scope="col" className="min-w-[180px] px-4 py-3 font-medium text-slate-600">
               Title
             </th>
-            <th scope="col" className="min-w-[220px] px-4 py-3 font-medium text-slate-600">
+            <th scope="col" className="min-w-[190px] px-4 py-3 font-medium text-slate-600">
               Description
+            </th>
+            <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium text-slate-600">
+              Category
             </th>
             {isAdmin && (
               <th scope="col" className="min-w-[160px] px-4 py-3 font-medium text-slate-600">
@@ -108,14 +122,28 @@ export default function RequestTable({
 
             return (
               <tr key={request.id} className="align-top transition-colors hover:bg-slate-50/70">
-                <td className="whitespace-nowrap px-4 py-3.5 font-mono text-xs font-medium text-slate-500">
-                  #{request.id}
+                <td className="whitespace-nowrap px-4 py-3.5">
+                  <Link
+                    to={`/requests/${request.id}`}
+                    className="inline-flex items-center rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700 ring-1 ring-inset ring-slate-200 transition-colors hover:bg-blue-50 hover:ring-blue-200"
+                  >
+                    {request.ticketNumber}
+                  </Link>
                 </td>
-                <td className="px-4 py-3.5 font-medium text-slate-900">{request.title}</td>
+                <td className="px-4 py-3.5 font-medium text-slate-900">
+                  <Link to={`/requests/${request.id}`} className="hover:text-blue-700 hover:underline">
+                    {request.title}
+                  </Link>
+                </td>
                 <td className="px-4 py-3.5 text-slate-600">
                   <p className="line-clamp-3 whitespace-pre-wrap break-words">
                     {request.description}
                   </p>
+                </td>
+                <td className="whitespace-nowrap px-4 py-3.5">
+                  <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-200">
+                    {request.categoryName || 'Other'}
+                  </span>
                 </td>
                 {isAdmin && (
                   <td className="px-4 py-3.5 text-xs">

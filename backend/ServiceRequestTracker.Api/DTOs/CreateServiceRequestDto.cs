@@ -16,4 +16,8 @@ public class CreateServiceRequestDto
     [Required(ErrorMessage = "Priority must be Low, Medium or High.")]
     [EnumDataType(typeof(RequestPriority), ErrorMessage = "Priority must be Low, Medium or High.")]
     public RequestPriority? Priority { get; set; }
+
+    [Required(ErrorMessage = "Category is required.")]
+    [Range(1, int.MaxValue, ErrorMessage = "Please select a valid category.")]
+    public int? CategoryId { get; set; }
 }

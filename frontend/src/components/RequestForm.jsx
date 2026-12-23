@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Loader2, X } from 'lucide-react';
+import { Loader2, RefreshCw, X } from 'lucide-react';
 
 const MAX_TITLE_LENGTH = 150;
 const MAX_DESCRIPTION_LENGTH = 2000;
@@ -11,10 +11,15 @@ export default function RequestForm({
   submitting,
   serverError,
   serverFieldErrors,
+  categories = [],
+  categoriesLoading = false,
+  categoriesError = null,
+  onRetryCategories,
 }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState('Medium');
+  const [categoryId, setCategoryId] = useState('');
   const [localErrors, setLocalErrors] = useState({});
 
   useEffect(() => {
@@ -44,6 +49,10 @@ export default function RequestForm({
       errors.priority = 'Priority must be Low, Medium or High.';
     }
 
+    if (!categoryId) {
+      errors.categoryId = 'Please select a category.';
+    }
+
     return errors;
   };
 
@@ -63,12 +72,14 @@ export default function RequestForm({
       title: title.trim(),
       description: description.trim(),
       priority,
+      categoryId: Number(categoryId),
     });
 
     if (succeeded) {
       setTitle('');
       setDescription('');
       setPriority('Medium');
+      setCategoryId('');
       setLocalErrors({});
     }
   };
@@ -124,7 +135,7 @@ export default function RequestForm({
       )}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div className="sm:col-span-2">
             <div className="flex items-center justify-between">
               <label htmlFor="request-title" className="block text-sm font-medium text-slate-700">
@@ -157,6 +168,60 @@ export default function RequestForm({
             {fieldErrorMessage('title') && (
               <p id="request-title-error" className="mt-1 text-xs text-red-600">
                 {fieldErrorMessage('title')}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="request-category" className="block text-sm font-medium text-slate-700">
+              Category <span className="text-red-500">*</span>
+            </label>
+            <select
+              id="request-category"
+              name="categoryId"
+              value={categoryId}
+              disabled={submitting || categoriesLoading}
+              onChange={(e) => {
+                setCategoryId(e.target.value);
+                clearFieldError('categoryId');
+              }}
+              aria-invalid={Boolean(fieldErrorMessage('categoryId'))}
+              aria-describedby={
+                fieldErrorMessage('categoryId') ? 'request-category-error' : undefined
+              }
+              className={`mt-1 block w-full rounded-md border bg-white px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 disabled:bg-slate-50 ${
+                fieldErrorMessage('categoryId')
+                  ? 'border-red-300 focus:border-red-500 focus:ring-red-200'
+                  : 'border-slate-300 focus:border-blue-500 focus:ring-blue-200'
+              }`}
+            >
+              <option value="">
+                {categoriesLoading ? 'Loading categories...' : 'Select category'}
+              </option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+            {categoriesError && (
+              <div className="mt-1 flex items-center gap-2 text-xs text-red-600">
+                <span>{categoriesError}</span>
+                {onRetryCategories && (
+                  <button
+                    type="button"
+                    onClick={onRetryCategories}
+                    className="inline-flex items-center gap-1 font-medium underline hover:text-red-800"
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
+            {!categoriesError && fieldErrorMessage('categoryId') && (
+              <p id="request-category-error" className="mt-1 text-xs text-red-600">
+                {fieldErrorMessage('categoryId')}
               </p>
             )}
           </div>
@@ -250,7 +315,7 @@ export default function RequestForm({
           </button>
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || categoriesLoading || Boolean(categoriesError)}
             className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-blue-400"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}

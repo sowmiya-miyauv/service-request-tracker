@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, RefreshCw, X } from 'lucide-react';
@@ -9,6 +9,7 @@ import RequestFilters from '../components/RequestFilters';
 import RequestTable from '../components/RequestTable';
 import ErrorMessage from '../components/ErrorMessage';
 import { logout } from '../features/auth/authSlice';
+import { fetchActiveCategories } from '../features/categories/categoriesSlice';
 import {
   clearCreateErrors,
   clearMessages,
@@ -22,8 +23,11 @@ export default function EmployeeDashboard() {
   const { user } = useSelector((state) => state.auth);
   const {
     items,
+    historicalCategories,
     summary,
     selectedFilter,
+    selectedCategoryId,
+    searchQuery,
     loading,
     creating,
     error,
@@ -31,15 +35,55 @@ export default function EmployeeDashboard() {
     createFieldErrors,
     successMessage,
   } = useSelector((state) => state.requests);
+  const {
+    activeItems: activeCategories,
+    loadingActive: categoriesLoading,
+    activeError: categoriesError,
+  } = useSelector((state) => state.categories);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [searchInput, setSearchInput] = useState(searchQuery);
 
   useEffect(() => {
-    dispatch(fetchRequests('All'));
+    dispatch(fetchRequests({ status: 'All', categoryId: 'All', search: '' }));
+    dispatch(fetchActiveCategories());
   }, [dispatch]);
+
+  // Debounce backend ticket number search to avoid firing on every keystroke.
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === searchQuery.trim()) return undefined;
+
+    const timer = setTimeout(() => {
+      dispatch(
+        fetchRequests({
+          status: selectedFilter,
+          categoryId: selectedCategoryId,
+          search: trimmed,
+        }),
+      );
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [searchInput, searchQuery, selectedFilter, selectedCategoryId, dispatch]);
+
+  // Include active categories plus any inactive categories referenced by the employee's historical requests.
+  const filterCategories = useMemo(() => {
+    const activeIds = new Set(activeCategories.map((c) => c.id));
+    const merged = activeCategories.map((c) => ({ ...c, isActive: true }));
+    for (const hist of historicalCategories) {
+      if (!activeIds.has(hist.id)) {
+        merged.push({ id: hist.id, name: hist.name, isActive: false });
+      }
+    }
+    return merged.sort((a, b) => a.name.localeCompare(b.name));
+  }, [activeCategories, historicalCategories]);
 
   const handleToggleForm = () => {
     dispatch(clearCreateErrors());
+    if (!isFormOpen && activeCategories.length === 0) {
+      dispatch(fetchActiveCategories());
+    }
     setIsFormOpen((prev) => !prev);
   };
 
@@ -59,11 +103,35 @@ export default function EmployeeDashboard() {
 
   const handleFilterChange = (filter) => {
     dispatch(clearMessages());
-    dispatch(fetchRequests(filter));
+    dispatch(
+      fetchRequests({
+        status: filter,
+        categoryId: selectedCategoryId,
+        search: searchInput.trim(),
+      }),
+    );
+  };
+
+  const handleCategoryFilterChange = (categoryId) => {
+    dispatch(clearMessages());
+    dispatch(
+      fetchRequests({
+        status: selectedFilter,
+        categoryId,
+        search: searchInput.trim(),
+      }),
+    );
   };
 
   const handleRefresh = () => {
-    dispatch(fetchRequests(selectedFilter));
+    dispatch(
+      fetchRequests({
+        status: selectedFilter,
+        categoryId: selectedCategoryId,
+        search: searchInput.trim(),
+      }),
+    );
+    dispatch(fetchActiveCategories());
   };
 
   const handleLogout = () => {
@@ -117,14 +185,23 @@ export default function EmployeeDashboard() {
             submitting={creating}
             serverError={createError}
             serverFieldErrors={createFieldErrors}
+            categories={activeCategories}
+            categoriesLoading={categoriesLoading}
+            categoriesError={categoriesError}
+            onRetryCategories={() => dispatch(fetchActiveCategories())}
           />
         )}
 
         <section className="rounded-lg border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 xl:flex-row xl:items-center xl:justify-between xl:px-5">
             <RequestFilters
               selectedFilter={selectedFilter}
               onChange={handleFilterChange}
+              categories={filterCategories}
+              selectedCategoryId={selectedCategoryId}
+              onCategoryChange={handleCategoryFilterChange}
+              searchQuery={searchInput}
+              onSearchChange={setSearchInput}
               disabled={loading}
             />
 
@@ -146,6 +223,8 @@ export default function EmployeeDashboard() {
             requests={items}
             loading={loading}
             selectedFilter={selectedFilter}
+            selectedCategoryId={selectedCategoryId}
+            searchQuery={searchQuery}
             totalCount={summary.total}
             isAdmin={false}
           />

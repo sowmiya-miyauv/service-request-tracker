@@ -15,7 +15,18 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
     public const string TestAdminPassword = "TestAdminPassword1";
     public const string TestJwtSigningKey = "test-only-signing-key-with-more-than-32-characters-123456";
 
+    private readonly TimeProvider _timeProvider;
     private DbConnection? _connection;
+
+    public CustomWebApplicationFactory()
+        : this(TimeProvider.System)
+    {
+    }
+
+    public CustomWebApplicationFactory(TimeProvider timeProvider)
+    {
+        _timeProvider = timeProvider;
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -33,6 +44,9 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
         builder.ConfigureServices(services =>
         {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton(_timeProvider);
+
             services.RemoveAll<DbContextOptions<ApplicationDbContext>>();
             services.RemoveAll<ApplicationDbContext>();
 

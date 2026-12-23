@@ -223,6 +223,44 @@ namespace ServiceRequestTracker.Api.Migrations
                     b.ToTable("AspNetUsers", (string)null);
                 });
 
+            modelBuilder.Entity("ServiceRequestTracker.Api.Models.RequestCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IsActive");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("request_categories", (string)null);
+                });
+
             modelBuilder.Entity("ServiceRequestTracker.Api.Models.ServiceRequest", b =>
                 {
                     b.Property<int>("Id")
@@ -230,6 +268,9 @@ namespace ServiceRequestTracker.Api.Migrations
                         .HasColumnType("int");
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
@@ -253,6 +294,11 @@ namespace ServiceRequestTracker.Api.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)");
 
+                    b.Property<string>("TicketNumber")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -263,13 +309,31 @@ namespace ServiceRequestTracker.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CategoryId");
+
                     b.HasIndex("CreatedAt");
 
                     b.HasIndex("CreatedByUserId");
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("TicketNumber")
+                        .IsUnique();
+
                     b.ToTable("service_requests", (string)null);
+                });
+
+            modelBuilder.Entity("ServiceRequestTracker.Api.Models.TicketSequence", b =>
+                {
+                    b.Property<int>("Year")
+                        .HasColumnType("int");
+
+                    b.Property<long>("LastNumber")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Year");
+
+                    b.ToTable("ticket_sequences", (string)null);
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
@@ -325,12 +389,25 @@ namespace ServiceRequestTracker.Api.Migrations
 
             modelBuilder.Entity("ServiceRequestTracker.Api.Models.ServiceRequest", b =>
                 {
+                    b.HasOne("ServiceRequestTracker.Api.Models.RequestCategory", "Category")
+                        .WithMany("ServiceRequests")
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("ServiceRequestTracker.Api.Models.ApplicationUser", "CreatedByUser")
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.Navigation("Category");
+
                     b.Navigation("CreatedByUser");
+                });
+
+            modelBuilder.Entity("ServiceRequestTracker.Api.Models.RequestCategory", b =>
+                {
+                    b.Navigation("ServiceRequests");
                 });
 #pragma warning restore 612, 618
         }

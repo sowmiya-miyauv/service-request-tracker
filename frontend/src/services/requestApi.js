@@ -2,9 +2,25 @@ import apiClient, { extractApiError } from './apiClient';
 
 export { extractApiError };
 
-export async function getRequests(status) {
-  const params = status && status !== 'All' ? { status } : undefined;
-  const response = await apiClient.get('/requests', { params });
+export async function getRequests(filters = {}) {
+  const status = typeof filters === 'string' ? filters : filters.status;
+  const categoryId = typeof filters === 'object' && filters !== null ? filters.categoryId : null;
+  const search = typeof filters === 'object' && filters !== null ? filters.search : null;
+
+  const params = {};
+  if (status && status !== 'All') {
+    params.status = status;
+  }
+  if (categoryId && categoryId !== 'All') {
+    params.categoryId = categoryId;
+  }
+  if (typeof search === 'string' && search.trim()) {
+    params.search = search.trim();
+  }
+
+  const response = await apiClient.get('/requests', {
+    params: Object.keys(params).length > 0 ? params : undefined,
+  });
   return response.data;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, RefreshCw, X } from 'lucide-react';
@@ -8,6 +8,7 @@ import RequestFilters from '../components/RequestFilters';
 import RequestTable from '../components/RequestTable';
 import ErrorMessage from '../components/ErrorMessage';
 import { logout } from '../features/auth/authSlice';
+import { fetchAdminCategories } from '../features/categories/categoriesSlice';
 import {
   clearMessages,
   fetchRequests,
@@ -22,19 +23,60 @@ export default function AdminDashboard() {
     items,
     summary,
     selectedFilter,
+    selectedCategoryId,
+    searchQuery,
     loading,
     updatingIds,
     error,
     successMessage,
   } = useSelector((state) => state.requests);
+  const { adminItems: allCategories } = useSelector((state) => state.categories);
+
+  const [searchInput, setSearchInput] = useState(searchQuery);
 
   useEffect(() => {
-    dispatch(fetchRequests('All'));
+    dispatch(fetchRequests({ status: 'All', categoryId: 'All', search: '' }));
+    dispatch(fetchAdminCategories());
   }, [dispatch]);
+
+  // Debounce backend ticket number search to avoid firing on every keystroke.
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === searchQuery.trim()) return undefined;
+
+    const timer = setTimeout(() => {
+      dispatch(
+        fetchRequests({
+          status: selectedFilter,
+          categoryId: selectedCategoryId,
+          search: trimmed,
+        }),
+      );
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [searchInput, searchQuery, selectedFilter, selectedCategoryId, dispatch]);
 
   const handleFilterChange = (filter) => {
     dispatch(clearMessages());
-    dispatch(fetchRequests(filter));
+    dispatch(
+      fetchRequests({
+        status: filter,
+        categoryId: selectedCategoryId,
+        search: searchInput.trim(),
+      }),
+    );
+  };
+
+  const handleCategoryFilterChange = (categoryId) => {
+    dispatch(clearMessages());
+    dispatch(
+      fetchRequests({
+        status: selectedFilter,
+        categoryId,
+        search: searchInput.trim(),
+      }),
+    );
   };
 
   const handleUpdateStatus = (id, status) => {
@@ -42,7 +84,14 @@ export default function AdminDashboard() {
   };
 
   const handleRefresh = () => {
-    dispatch(fetchRequests(selectedFilter));
+    dispatch(
+      fetchRequests({
+        status: selectedFilter,
+        categoryId: selectedCategoryId,
+        search: searchInput.trim(),
+      }),
+    );
+    dispatch(fetchAdminCategories());
   };
 
   const handleLogout = () => {
@@ -88,10 +137,15 @@ export default function AdminDashboard() {
         <SummaryCards summary={summary} />
 
         <section className="rounded-lg border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 xl:flex-row xl:items-center xl:justify-between xl:px-5">
             <RequestFilters
               selectedFilter={selectedFilter}
               onChange={handleFilterChange}
+              categories={allCategories}
+              selectedCategoryId={selectedCategoryId}
+              onCategoryChange={handleCategoryFilterChange}
+              searchQuery={searchInput}
+              onSearchChange={setSearchInput}
               disabled={loading}
             />
 
@@ -113,6 +167,8 @@ export default function AdminDashboard() {
             requests={items}
             loading={loading}
             selectedFilter={selectedFilter}
+            selectedCategoryId={selectedCategoryId}
+            searchQuery={searchQuery}
             updatingIds={updatingIds}
             onUpdateStatus={handleUpdateStatus}
             totalCount={summary.total}

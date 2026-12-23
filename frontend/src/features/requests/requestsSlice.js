@@ -20,20 +20,55 @@ function computeSummary(allRequests) {
   );
 }
 
+function extractHistoricalCategories(allRequests) {
+  const seen = new Map();
+  for (const item of allRequests) {
+    if (item.categoryId && item.categoryName && !seen.has(item.categoryId)) {
+      seen.set(item.categoryId, { id: item.categoryId, name: item.categoryName });
+    }
+  }
+  return Array.from(seen.values());
+}
+
 export const fetchRequests = createAsyncThunk(
   'requests/fetchRequests',
-  async (statusFilter, { getState, rejectWithValue }) => {
-    const activeFilter = statusFilter ?? getState().requests.selectedFilter;
+  async (filters, { getState, rejectWithValue }) => {
+    const state = getState().requests;
+    const activeStatus =
+      typeof filters === 'string'
+        ? filters
+        : filters?.status ?? state.selectedFilter;
+    const activeCategoryId =
+      typeof filters === 'object' && filters !== null && 'categoryId' in filters
+        ? filters.categoryId
+        : state.selectedCategoryId;
+    const activeSearch =
+      typeof filters === 'object' && filters !== null && 'search' in filters
+        ? filters.search
+        : state.searchQuery;
+
+    const trimmedSearch = typeof activeSearch === 'string' ? activeSearch.trim() : '';
+    const isUnfiltered =
+      activeStatus === 'All' && activeCategoryId === 'All' && trimmedSearch === '';
 
     try {
-      const items = await getRequestsApi(activeFilter);
-      // Keep summary counts accurate across all requests regardless of the active filter.
-      const allItems = activeFilter === 'All' ? items : await getRequestsApi('All');
+      const items = await getRequestsApi({
+        status: activeStatus,
+        categoryId: activeCategoryId,
+        search: trimmedSearch,
+      });
+      // Keep summary counts and historical category references accurate across all visible requests.
+      const allItems = isUnfiltered
+        ? items
+        : await getRequestsApi({ status: 'All', categoryId: 'All', search: '' });
 
       return {
         items,
         summary: computeSummary(allItems),
-        filter: activeFilter,
+        historicalCategories: extractHistoricalCategories(allItems),
+        filter: activeStatus,
+        categoryId: activeCategoryId,
+        search: activeSearch,
       };
     } catch (error) {
       return rejectWithValue(extractApiError(error, 'Failed to load service requests.'));
@@ -46,8 +81,14 @@ export const createServiceRequest = createAsyncThunk(
   async (payload, { dispatch, getState, rejectWithValue }) => {
     try {
       const created = await createRequestApi(payload);
-      const activeFilter = getState().requests.selectedFilter;
-      await dispatch(fetchRequests(activeFilter));
+      const { selectedFilter, selectedCategoryId, searchQuery } = getState().requests;
+      await dispatch(
+        fetchRequests({
+          status: selectedFilter,
+          categoryId: selectedCategoryId,
+          search: searchQuery,
+        }),
+      );
       return created;
     } catch (error) {
       return rejectWithValue(extractApiError(error, 'Failed to create service request.'));
@@ -60,8 +101,14 @@ export const updateServiceRequestStatus = createAsyncThunk(
   async ({ id, status }, { dispatch, getState, rejectWithValue }) => {
     try {
       const updated = await updateRequestStatusApi(id, status);
-      const activeFilter = getState().requests.selectedFilter;
-      await dispatch(fetchRequests(activeFilter));
+      const { selectedFilter, selectedCategoryId, searchQuery } = getState().requests;
+      await dispatch(
+        fetchRequests({
+          status: selectedFilter,
+          categoryId: selectedCategoryId,
+          search: searchQuery,
+        }),
+      );
       return updated;
     } catch (error) {
       return rejectWithValue(extractApiError(error, 'Failed to update request status.'));
@@ -71,6 +118,7 @@ export const updateServiceRequestStatus = createAsyncThunk(
 
 const initialState = {
   items: [],
+  historicalCategories: [],
   summary: {
     total: 0,
     open: 0,
@@ -78,6 +126,8 @@ const initialState = {
     resolved: 0,
   },
   selectedFilter: 'All',
+  selectedCategoryId: 'All',
+  searchQuery: '',
   loading: false,
   creating: false,
   updatingIds: {},
@@ -93,6 +143,12 @@ const requestsSlice = createSlice({
   reducers: {
     setSelectedFilter(state, action) {
       state.selectedFilter = action.payload;
+    },
+    setSelectedCategoryId(state, action) {
+      state.selectedCategoryId = action.payload;
+    },
+    setSearchQuery(state, action) {
+      state.searchQuery = action.payload;
     },
     clearMessages(state) {
       state.error = null;
@@ -113,7 +169,10 @@ const requestsSlice = createSlice({
         state.loading = false;
         state.items = action.payload.items;
         state.summary = action.payload.summary;
+        state.historicalCategories = action.payload.historicalCategories;
         state.selectedFilter = action.payload.filter;
+        state.selectedCategoryId = action.payload.categoryId;
+        state.searchQuery = action.payload.search;
       })
       .addCase(fetchRequests.rejected, (state, action) => {
         state.loading = false;
@@ -128,7 +187,7 @@ const requestsSlice = createSlice({
       })
       .addCase(createServiceRequest.fulfilled, (state, action) => {
         state.creating = false;
-        state.successMessage = `Request #${action.payload.id} ("${action.payload.title}") was created with status Open.`;
+        state.successMessage = `Your service request ${action.payload.ticketNumber} has been created successfully.`;
       })
       .addCase(createServiceRequest.rejected, (state, action) => {
         state.creating = false;
@@ -144,7 +203,7 @@ const requestsSlice = createSlice({
         delete state.updatingIds[action.meta.arg.id];
         const statusLabel =
           action.payload.status === 'InProgress' ? 'In Progress' : action.payload.status;
-        state.successMessage = `Request #${action.payload.id} moved to ${statusLabel}.`;
+        state.successMessage = `Request ${action.payload.ticketNumber} moved to ${statusLabel}.`;
       })
       .addCase(updateServiceRequestStatus.rejected, (state, action) => {
         delete state.updatingIds[action.meta.arg.id];
@@ -155,5 +214,11 @@ const requestsSlice = createSlice({
   },
 });
 
-export const { setSelectedFilter, clearMessages, clearCreateErrors } = requestsSlice.actions;
+export const {
+  setSelectedFilter,
+  setSelectedCategoryId,
+  setSearchQuery,
+  clearMessages,
+  clearCreateErrors,
+} = requestsSlice.actions;
 export default requestsSlice.reducer;

@@ -14,6 +14,7 @@ public class ServiceRequestsApiTests : IDisposable
     private readonly CustomWebApplicationFactory _factory;
     private readonly HttpClient _employeeClient;
     private readonly HttpClient _adminClient;
+    private readonly int _defaultCategoryId;
 
     public ServiceRequestsApiTests()
     {
@@ -26,6 +27,9 @@ public class ServiceRequestsApiTests : IDisposable
 
         var adminToken = LoginAndGetTokenAsync(_adminClient, CustomWebApplicationFactory.TestAdminEmail, CustomWebApplicationFactory.TestAdminPassword).GetAwaiter().GetResult();
         _adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var categories = _employeeClient.GetFromJsonAsync<List<JsonElement>>("/api/categories").GetAwaiter().GetResult()!;
+        _defaultCategoryId = categories.First(c => c.GetProperty("name").GetString() == "Hardware").GetProperty("id").GetInt32();
     }
 
     public void Dispose()
@@ -54,6 +58,7 @@ public class ServiceRequestsApiTests : IDisposable
             title = "  Laptop not working  ",
             description = "  The laptop is not turning on.  ",
             priority = "High",
+            categoryId = _defaultCategoryId,
             createdByUserId = "spoofed-user-id"
         };
 
@@ -68,6 +73,8 @@ public class ServiceRequestsApiTests : IDisposable
         Assert.Equal("The laptop is not turning on.", body.GetProperty("description").GetString());
         Assert.Equal("High", body.GetProperty("priority").GetString());
         Assert.Equal("Open", body.GetProperty("status").GetString());
+        Assert.Equal(_defaultCategoryId, body.GetProperty("categoryId").GetInt32());
+        Assert.Equal("Hardware", body.GetProperty("categoryName").GetString());
         Assert.NotEqual("spoofed-user-id", body.GetProperty("createdByUserId").GetString());
         Assert.Equal("Alice Employee", body.GetProperty("createdByName").GetString());
         Assert.Equal("alice@test.local", body.GetProperty("createdByEmail").GetString());
@@ -87,6 +94,7 @@ public class ServiceRequestsApiTests : IDisposable
             title = "VPN access",
             description = "Need access to internal VPN.",
             priority = "Medium",
+            categoryId = _defaultCategoryId,
             status = "Resolved",
             createdAt = fakeTimestamp,
             updatedAt = fakeTimestamp
@@ -393,7 +401,8 @@ public class ServiceRequestsApiTests : IDisposable
         {
             title,
             description,
-            priority
+            priority,
+            categoryId = _defaultCategoryId
         });
         response.EnsureSuccessStatusCode();
 

@@ -1,4 +1,5 @@
 import { LogOut, Plus, ShieldCheck, User } from 'lucide-react';
+import { NavLink } from 'react-router-dom';
 
 export default function Header({
   subtitle = 'Manage and track internal service requests',
@@ -9,14 +10,34 @@ export default function Header({
 }) {
   const isAdmin = user?.role === 'Admin';
 
+  const navLinkClass = ({ isActive }) =>
+    `rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+      isActive
+        ? 'bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200'
+        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+    }`;
+
   return (
     <header className="border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
-            Service Request Tracker
-          </h1>
-          <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
+              Service Request Tracker
+            </h1>
+            <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>
+          </div>
+
+          {isAdmin && (
+            <nav aria-label="Admin navigation" className="flex items-center gap-1.5">
+              <NavLink to="/admin" end className={navLinkClass}>
+                Requests
+              </NavLink>
+              <NavLink to="/admin/categories" className={navLinkClass}>
+                Categories
+              </NavLink>
+            </nav>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

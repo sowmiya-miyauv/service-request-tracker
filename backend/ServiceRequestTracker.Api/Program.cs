@@ -156,8 +156,11 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization();
 
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
+builder.Services.AddScoped<ITicketNumberService, TicketNumberService>();
 builder.Services.AddScoped<IServiceRequestService, ServiceRequestService>();
+builder.Services.AddScoped<ICategoryService, CategoryService>();
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
     ?? ["http://localhost:5173"];
@@ -282,6 +285,8 @@ static string NormalizeErrorMessage(string key, string rawMessage)
         {
             "priority" => "Priority must be Low, Medium or High.",
             "status" => "Status must be Open, InProgress or Resolved.",
+            "categoryid" => "Please select a valid category.",
+            "isactive" => "isActive must be true or false.",
             "request" => "The request body is malformed or contains invalid JSON.",
             _ => rawMessage
         };

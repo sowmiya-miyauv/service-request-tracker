@@ -163,11 +163,15 @@ public class AuthAndAuthorizationTests : IDisposable
         using var aliceClient = CreateAuthenticatedClient(aliceToken);
         using var bobClient = CreateAuthenticatedClient(bobToken);
 
+        var categories = await aliceClient.GetFromJsonAsync<List<JsonElement>>("/api/categories");
+        var hardwareId = categories!.First(c => c.GetProperty("name").GetString() == "Hardware").GetProperty("id").GetInt32();
+
         var createResponse = await aliceClient.PostAsJsonAsync("/api/requests", new
         {
             title = "Alice Laptop",
             description = "Battery drains quickly.",
-            priority = "High"
+            priority = "High",
+            categoryId = hardwareId
         });
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var created = await createResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -201,11 +205,16 @@ public class AuthAndAuthorizationTests : IDisposable
         using var bobClient = CreateAuthenticatedClient(bobToken);
         using var adminClient = CreateAuthenticatedClient(adminToken);
 
+        var categories = await aliceClient.GetFromJsonAsync<List<JsonElement>>("/api/categories");
+        var hardwareId = categories!.First(c => c.GetProperty("name").GetString() == "Hardware").GetProperty("id").GetInt32();
+        var networkId = categories!.First(c => c.GetProperty("name").GetString() == "Network").GetProperty("id").GetInt32();
+
         var aliceReq = await aliceClient.PostAsJsonAsync("/api/requests", new
         {
             title = "Alice Ticket",
             description = "VPN issue.",
-            priority = "Medium"
+            priority = "Medium",
+            categoryId = networkId
         });
         var aliceId = (await aliceReq.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
 
@@ -213,7 +222,8 @@ public class AuthAndAuthorizationTests : IDisposable
         {
             title = "Bob Ticket",
             description = "Monitor issue.",
-            priority = "Low"
+            priority = "Low",
+            categoryId = hardwareId
         });
 
         var adminList = await adminClient.GetFromJsonAsync<List<JsonElement>>("/api/requests");
@@ -227,7 +237,8 @@ public class AuthAndAuthorizationTests : IDisposable
         {
             title = "Admin Ticket",
             description = "Should be forbidden.",
-            priority = "Low"
+            priority = "Low",
+            categoryId = hardwareId
         });
         Assert.Equal(HttpStatusCode.Forbidden, adminCreate.StatusCode);
 

@@ -14,14 +14,16 @@ A full-stack internal service request tracking application with **ASP.NET Core I
 - **Session expiry & unauthorized handling** with clean `401` / `403` RFC 7807 `ProblemDetails` responses and automatic frontend redirect to `/login`.
 
 ### Core Service Request Features
-- Create service requests with title, description, and priority (`Low`, `Medium`, `High`).
-- Server-controlled defaults (`Id`, `Status = Open`, `CreatedByUserId`, UTC `CreatedAt`/`UpdatedAt`).
+- **Unique Human-Readable Ticket Numbers (`SR-YYYY-NNNN`)** generated atomically on the backend using a transactional per-year `ticket_sequences` counter.
+- **Database-driven Request Categories** (`Hardware`, `Software`, `Network`, `Access and Permissions`, `Email and Communication`, `Other`) seeded idempotently on migration/startup.
+- Create service requests with title, description, priority (`Low`, `Medium`, `High`), and required active category (`categoryId`).
+- Server-controlled defaults (`Id`, `TicketNumber`, `Status = Open`, `CreatedByUserId`, UTC `CreatedAt`/`UpdatedAt`).
 - Newest-first ordering (`CreatedAt DESC, Id DESC`).
-- Server-side status filtering (`All`, `Open`, `InProgress`, `Resolved`) with strict query validation.
-- Strict sequential status workflow enforced on the backend: `Open → InProgress → Resolved`.
+- Server-side status filtering (`All`, `Open`, `InProgress`, `Resolved`), category filtering (`?categoryId={id}`), and case-insensitive exact/partial ticket number search (`?search=SR-2026`).
+- Strict sequential status workflow enforced on the backend: `Open → InProgress → Resolved` (ticket numbers remain immutable).
 - Role-scoped dashboard summary cards (`Total Requests`, `Open`, `In Progress`, `Resolved`).
 - Strict string enum validation rejecting integer tokens (`2`), numeric strings (`"2"`), and undefined names.
-- Separate **Employee** (`/employee`) and **Admin** (`/admin`) dashboards built with reusable components.
+- Separate **Employee** (`/employee`), **Admin** (`/admin`, `/admin/categories`), and **Request Details** (`/requests/:id`, with copy-to-clipboard ticket number) pages built with reusable components.
 
 ## Role Permissions
 
@@ -30,10 +32,22 @@ A full-stack internal service request tracking application with **ASP.NET Core I
 | Register (`POST /api/auth/register`) | Allowed (always `Employee`) | Allowed (always `Employee`) | Allowed (always `Employee`) |
 | Login (`POST /api/auth/login`) | Allowed | Allowed | Allowed |
 | View current user (`GET /api/auth/me`) | `401` | Allowed | Allowed |
-| Create request (`POST /api/requests`) | `401` | Allowed (owner set server-side) | `403` |
-| List/filter requests (`GET /api/requests`) | `401` | Own requests only | All requests (with employee info) |
+| View active categories (`GET /api/categories`) | `401` | Allowed | Allowed |
+| View all categories (`GET /api/categories/admin`) | `401` | `403` | Allowed |
+| Get category by ID (`GET /api/categories/{id}`) | `401` | `403` | Allowed |
+| Create / edit / toggle categories | `401` | `403` | Allowed |
+| Create request (`POST /api/requests`) | `401` | Allowed (active category required; owner set server-side) | `403` |
+| List/filter requests (`GET /api/requests`) | `401` | Own requests only (status & category filters) | All requests (with employee & category info) |
 | View request by ID (`GET /api/requests/{id}`) | `401` | Own requests only (`403` otherwise) | Any request |
 | Update status (`PATCH /api/requests/{id}/status`) | `401` | `403` | Allowed (`Open → InProgress → Resolved`) |
+
+### Category Activation & Deactivation Rules
+- Category names are trimmed, required, and unique (case-insensitive; duplicates return `409 Conflict`).
+- Categories are never permanently deleted.
+- New service requests must reference an existing **active** category (`400 Bad Request` otherwise).
+- Deactivated categories disappear from `GET /api/categories` and the new-request dropdown.
+- Existing requests linked to an inactive category retain their `categoryId` and `categoryName`, remain accessible and filterable, and continue through the normal status workflow.
+- Existing pre-category rows in `service_requests` are safely backfilled to **`Other`** during migration.
 
 > **Legacy rows**: Any pre-authentication rows in `service_requests` have `CreatedByUserId = NULL` so existing data is preserved without destructive migrations. Those legacy rows are visible only to `Admin` users (labeled *Legacy record*) and never exposed to `Employee` accounts.
 
@@ -76,10 +90,19 @@ MySQL 8.0 (service_request_tracker)
 ```
 
 ### Key Technical Decisions
+- **Separate Primary Key (`Id`) vs. Business Identifier (`TicketNumber`)**: `ServiceRequest.Id` remains an immutable auto-increment integer primary key for fast foreign-key joins, stable routing (`/api/requests/{id}`), and internal indexing, while `TicketNumber` (`SR-YYYY-NNNN`) serves as the immutable, human-readable business reference with a unique index. Keeping them separate prevents year rollovers, formatting changes, or sequence gaps from breaking relational integrity or URLs.
+- **Database-Backed Atomic Sequence Allocation (`TicketSequence`)**: Instead of `COUNT(*) + 1`, `MAX(Id) + 1`, or in-memory counters, `TicketNumberService` uses a dedicated `ticket_sequences` table (`Year` PK, `LastNumber`) inside the same database transaction as `ServiceRequest` creation (`INSERT ... ON DUPLICATE KEY UPDATE LastNumber = LAST_INSERT_ID(LastNumber + 1); SELECT LAST_INSERT_ID();` on MySQL, with `TimeProvider` UTC year resolution and bounded deadlock retries). Sequence allocation and request creation succeed or roll back together.
 - **Lightweight Controller–Service Architecture with Direct EF Core**: Clean separation of HTTP handling, business logic, and data access without generic repository/CQRS overhead.
 - **Strict String Enum Converter (`StrictStringEnumConverterFactory`)**: Rejects both unquoted integers and quoted numeric strings (which `System.Text.Json`'s built-in `JsonStringEnumConverter` otherwise accepts).
 - **Nullable `CreatedByUserId` Foreign Key for Non-Destructive Migration**: Keeps existing pre-auth rows intact while always populating `CreatedByUserId` from the JWT claim on every newly created request.
 - **No Hardcoded Secrets**: `Jwt:SigningKey`, `SeedAdmin:Email`, and `SeedAdmin:Password` are loaded exclusively from environment variables or `dotnet user-secrets`.
+
+## Ticket Number Generation & Concurrency
+
+- **Format**: `SR-YYYY-NNNN` (e.g., `SR-2026-0001`, `SR-2027-0001`, `SR-2026-10000` without truncation above 9,999).
+- **Annual Sequence Reset**: Sequences start at `0001` for each UTC calendar year (`Year` primary key in `ticket_sequences`).
+- **Immutability & Non-Reuse**: Ticket numbers are generated exclusively by the server on creation, never accepted from client input, never modified on updates, and never reused.
+- **Concurrency Safety**: Sequence increment and `ServiceRequest` insertion execute inside one transaction using MySQL's atomic `INSERT ... ON DUPLICATE KEY UPDATE` + connection-scoped `LAST_INSERT_ID()`. Transient InnoDB deadlocks/lock waits (e.g., concurrent initialization of a new year's sequence) are handled with a bounded retry loop (up to 5 attempts).
 
 ## Project Folder Structure
 
@@ -90,12 +113,14 @@ service-request-tracker/
 │   │   ├── Constants/Roles.cs
 │   │   ├── Controllers/
 │   │   │   ├── AuthController.cs
+│   │   │   ├── CategoriesController.cs
 │   │   │   └── ServiceRequestsController.cs
 │   │   ├── Data/
 │   │   │   ├── ApplicationDbContext.cs
 │   │   │   └── DatabaseSeeder.cs
 │   │   ├── DTOs/
 │   │   │   ├── AuthDtos.cs
+│   │   │   ├── CategoryDtos.cs
 │   │   │   ├── CreateServiceRequestDto.cs
 │   │   │   ├── ServiceRequestResponseDto.cs
 │   │   │   └── UpdateRequestStatusDto.cs
@@ -105,29 +130,42 @@ service-request-tracker/
 │   │   ├── Json/StrictStringEnumConverterFactory.cs
 │   │   ├── Migrations/
 │   │   │   ├── 20261222054351_InitialCreate.cs
-│   │   │   └── 20261222073322_AddIdentityAndRequestOwnership.cs
+│   │   │   ├── 20261222073322_AddIdentityAndRequestOwnership.cs
+│   │   │   ├── 20261223055048_AddRequestCategories.cs
+│   │   │   └── 20261223060440_AddTicketNumbersAndSequences.cs
 │   │   ├── Models/
 │   │   │   ├── ApplicationUser.cs
-│   │   │   └── ServiceRequest.cs
+│   │   │   ├── RequestCategory.cs
+│   │   │   ├── ServiceRequest.cs
+│   │   │   └── TicketSequence.cs
 │   │   ├── Options/
 │   │   │   ├── JwtOptions.cs
 │   │   │   └── SeedAdminOptions.cs
 │   │   ├── Services/
+│   │   │   ├── CategoryService.cs
+│   │   │   ├── ICategoryService.cs
 │   │   │   ├── IJwtTokenService.cs
-│   │   │   ├── JwtTokenService.cs
 │   │   │   ├── IServiceRequestService.cs
-│   │   │   └── ServiceRequestService.cs
+│   │   │   ├── ITicketNumberService.cs
+│   │   │   ├── JwtTokenService.cs
+│   │   │   ├── ServiceRequestService.cs
+│   │   │   └── TicketNumberService.cs
 │   │   ├── appsettings.json
 │   │   └── Program.cs
 │   ├── ServiceRequestTracker.Tests/
 │   │   ├── AuthAndAuthorizationTests.cs
+│   │   ├── CategoryManagementTests.cs
 │   │   ├── CustomWebApplicationFactory.cs
-│   │   └── ServiceRequestsApiTests.cs
+│   │   ├── MySqlTicketNumberTests.cs
+│   │   ├── ServiceRequestsApiTests.cs
+│   │   └── TicketNumberTests.cs
 │   └── ServiceRequestTracker.sln
 ├── frontend/
 │   ├── src/
 │   │   ├── app/store.js
 │   │   ├── components/
+│   │   │   ├── CategoryFormModal.jsx
+│   │   │   ├── ConfirmDialog.jsx
 │   │   │   ├── ErrorMessage.jsx
 │   │   │   ├── Header.jsx
 │   │   │   ├── PriorityBadge.jsx
@@ -139,16 +177,20 @@ service-request-tracker/
 │   │   │   └── SummaryCards.jsx
 │   │   ├── features/
 │   │   │   ├── auth/authSlice.js
+│   │   │   ├── categories/categoriesSlice.js
 │   │   │   └── requests/requestsSlice.js
 │   │   ├── pages/
+│   │   │   ├── AdminCategoriesPage.jsx
 │   │   │   ├── AdminDashboard.jsx
 │   │   │   ├── EmployeeDashboard.jsx
 │   │   │   ├── LoginPage.jsx
 │   │   │   ├── RegisterPage.jsx
+│   │   │   ├── RequestDetailsPage.jsx
 │   │   │   └── UnauthorizedPage.jsx
 │   │   ├── services/
 │   │   │   ├── apiClient.js
 │   │   │   ├── authApi.js
+│   │   │   ├── categoryApi.js
 │   │   │   └── requestApi.js
 │   │   ├── App.jsx
 │   │   └── main.jsx
@@ -217,6 +259,10 @@ dotnet ef database update \
 Included migrations:
 1. `20261222054351_InitialCreate` — creates `service_requests` table and indexes.
 2. `20261222073322_AddIdentityAndRequestOwnership` — creates ASP.NET Core Identity tables and adds nullable `CreatedByUserId` FK + index on `service_requests`.
+3. `20261223055048_AddRequestCategories` — creates `request_categories` (unique `Name`, `IsActive` index), seeds the 6 default categories, adds `CategoryId` as nullable first, backfills existing rows to `Other`, then enforces `NOT NULL` + `Restrict` FK constraint.
+4. `20261223060440_AddTicketNumbersAndSequences` — creates `ticket_sequences` (`Year` PK, `LastNumber`), adds `TicketNumber` (`varchar(30)`) as nullable first, backfills existing rows chronologically (`CreatedAt ASC, Id ASC`) per UTC year (preserving any valid existing ticket numbers), seeds `ticket_sequences` with each year's max sequence, then enforces `NOT NULL` + unique index `IX_service_requests_TicketNumber`.
+
+> **Maintenance note**: Run `dotnet ef database update` during a brief maintenance window (stopping active API writers) so legacy ticket backfill and sequence initialization complete before new requests are inserted.
 
 ## Running the Application
 
@@ -239,7 +285,7 @@ npm run dev
 ```
 
 - **Frontend URL**: `http://localhost:5173`
-- Routes: `/login`, `/register`, `/employee`, `/admin`, `/unauthorized`
+- Routes: `/login`, `/register`, `/employee`, `/admin`, `/admin/categories`, `/requests/:id`, `/unauthorized`
 
 To build the frontend for production:
 
@@ -288,13 +334,45 @@ curl http://localhost:5050/api/auth/me \
   -H "Authorization: Bearer YOUR_JWT_TOKEN"
 ```
 
+### Category Endpoints
+
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `GET` | `/api/categories` | Authenticated | Active categories only (`200`, `401`) |
+| `GET` | `/api/categories/admin` | `Admin` | All categories, active and inactive (`200`, `401`, `403`) |
+| `GET` | `/api/categories/{id}` | `Admin` | Single category (`200`, `401`, `403`, `404`) |
+| `POST` | `/api/categories` | `Admin` | Create category (`201`, `400`, `401`, `403`, `409`) |
+| `PUT` | `/api/categories/{id}` | `Admin` | Update name/description (`200`, `400`, `401`, `403`, `404`, `409`) |
+| `PATCH` | `/api/categories/{id}/status` | `Admin` | Activate or deactivate (`200`, `400`, `401`, `403`, `404`) |
+
+Create a category (Admin):
+
+```bash
+curl -X POST http://localhost:5050/api/categories \
+  -H "Authorization: Bearer ADMIN_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Facilities",
+    "description": "Office air conditioning, lighting, and desk issues."
+  }'
+```
+
+Deactivate a category (Admin):
+
+```bash
+curl -X PATCH http://localhost:5050/api/categories/7/status \
+  -H "Authorization: Bearer ADMIN_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"isActive": false}'
+```
+
 ### Service Request Endpoints
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/requests` | `Employee` | Create request (`201`, `400`, `401`, `403`) |
+| `POST` | `/api/requests` | `Employee` | Create request with required active `categoryId` (`201`, `400`, `401`, `403`) |
 | `GET` | `/api/requests` | `Employee` / `Admin` | List own requests (Employee) or all requests (Admin) |
-| `GET` | `/api/requests?status={status}` | `Employee` / `Admin` | Filter by `Open`, `InProgress`, or `Resolved` |
+| `GET` | `/api/requests?categoryId={id}&status={status}` | `Employee` / `Admin` | Filter by category and/or status (`Open`, `InProgress`, `Resolved`) |
 | `GET` | `/api/requests/{id}` | `Employee` (owner) / `Admin` | Get single request (`200`, `401`, `403`, `404`) |
 | `PATCH` | `/api/requests/{id}/status` | `Admin` | Advance status `Open → InProgress → Resolved` (`200`, `400`, `401`, `403`, `404`) |
 
@@ -305,10 +383,21 @@ curl -X POST http://localhost:5050/api/requests \
   -H "Authorization: Bearer EMPLOYEE_JWT" \
   -H "Content-Type: application/json" \
   -d '{
-    "title": "Laptop not working",
-    "description": "The laptop is not turning on.",
-    "priority": "High"
+    "title": "Laptop display not working",
+    "description": "The laptop screen remains blank after startup.",
+    "priority": "High",
+    "categoryId": 1
   }'
+```
+
+Filter by category, status, and exact or partial case-insensitive ticket number:
+
+```bash
+curl "http://localhost:5050/api/requests?search=SR-2026-0001" \
+  -H "Authorization: Bearer EMPLOYEE_JWT"
+
+curl "http://localhost:5050/api/requests?search=sr-2026&categoryId=1&status=Open" \
+  -H "Authorization: Bearer ADMIN_JWT"
 ```
 
 Update request status (as Admin):
@@ -341,7 +430,11 @@ Run the full xUnit integration test suite (isolated relational SQLite in-memory 
 dotnet test backend/ServiceRequestTracker.sln
 ```
 
-**45 integration tests** cover:
+**71 integration tests** (SQLite in-memory + real MySQL `service_request_tracker_test`) cover:
+- Automatic `SR-YYYY-NNNN` ticket generation, sequential numbering, >9999 formatting (`SR-2026-10000`), UTC calendar-year sequence resets via injectable `TimeProvider`, immutability across updates, exact/partial/case-insensitive `?search=` with ownership isolation.
+- Real MySQL concurrency (20 simultaneous `POST /api/requests` calls), restart persistence, and chronological migration backfill (`AddTicketNumbersAndSequences`).
+- Default category seeding & idempotency, active vs. admin listings, CRUD, case-insensitive duplicate rejection (`409`), empty name rejection (`400`), deactivation/reactivation, and RBAC (`401`/`403`).
+- Request creation requiring a valid active category, blocking inactive categories for new requests, preserving historical category names on existing requests, and combined `?categoryId=&status=` filtering.
 - Employee registration, duplicate email rejection (`409`), and login (`200` / `401`).
 - Public registration ignoring client-supplied `role: "Admin"` and always assigning `Employee`.
 - `GET /api/auth/me` claims & profile verification for both roles.

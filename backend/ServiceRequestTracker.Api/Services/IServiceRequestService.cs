@@ -8,6 +8,7 @@ public enum ServiceResultStatus
     Success,
     NotFound,
     Forbidden,
+    Conflict,
     ValidationError
 }
 
@@ -19,12 +20,13 @@ public record ServiceResult<T>(
     public static ServiceResult<T> Success(T data) => new(ServiceResultStatus.Success, data);
     public static ServiceResult<T> NotFound(string message) => new(ServiceResultStatus.NotFound, default, message);
     public static ServiceResult<T> Forbidden(string message) => new(ServiceResultStatus.Forbidden, default, message);
+    public static ServiceResult<T> Conflict(string message) => new(ServiceResultStatus.Conflict, default, message);
     public static ServiceResult<T> Invalid(string message) => new(ServiceResultStatus.ValidationError, default, message);
 }
 
 public interface IServiceRequestService
 {
-    Task<ServiceRequestResponseDto> CreateAsync(
+    Task<ServiceResult<ServiceRequestResponseDto>> CreateAsync(
         CreateServiceRequestDto dto,
         string createdByUserId,
         CancellationToken cancellationToken = default);
@@ -33,6 +35,8 @@ public interface IServiceRequestService
         string currentUserId,
         bool isAdmin,
         RequestStatus? statusFilter = null,
+        int? categoryIdFilter = null,
+        string? search = null,
         CancellationToken cancellationToken = default);
 
     Task<ServiceResult<ServiceRequestResponseDto>> GetByIdAsync(

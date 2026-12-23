@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using ServiceRequestTracker.Api.Data;
 using ServiceRequestTracker.Api.DTOs;
@@ -10,35 +11,108 @@ public class ServiceRequestService : IServiceRequestService
 {
     private const string NotFoundMessage = "The requested service request was not found.";
     private const string ForbiddenMessage = "You do not have permission to access this service request.";
+    private const int MaxAllocationAttempts = 5;
 
     private readonly ApplicationDbContext _dbContext;
+    private readonly ITicketNumberService _ticketNumberService;
+    private readonly TimeProvider _timeProvider;
 
-    public ServiceRequestService(ApplicationDbContext dbContext)
+    public ServiceRequestService(
+        ApplicationDbContext dbContext,
+        ITicketNumberService ticketNumberService,
+        TimeProvider timeProvider)
     {
         _dbContext = dbContext;
+        _ticketNumberService = ticketNumberService;
+        _timeProvider = timeProvider;
     }
 
-    public async Task<ServiceRequestResponseDto> CreateAsync(
+    public async Task<ServiceResult<ServiceRequestResponseDto>> CreateAsync(
         CreateServiceRequestDto dto,
         string createdByUserId,
         CancellationToken cancellationToken = default)
     {
-        var now = DateTime.UtcNow;
+        var category = await _dbContext.RequestCategories
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == dto.CategoryId!.Value, cancellationToken);
 
-        var entity = new ServiceRequest
+        if (category is null)
         {
-            Title = dto.Title!.Trim(),
-            Description = dto.Description!.Trim(),
-            Priority = dto.Priority!.Value,
-            // Server always controls initial status, ID, owner, and UTC timestamps.
-            Status = RequestStatus.Open,
-            CreatedAt = now,
-            UpdatedAt = now,
-            CreatedByUserId = createdByUserId
-        };
+            return ServiceResult<ServiceRequestResponseDto>.Invalid("The selected category does not exist.");
+        }
 
-        _dbContext.ServiceRequests.Add(entity);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        if (!category.IsActive)
+        {
+            return ServiceResult<ServiceRequestResponseDto>.Invalid(
+                "The selected category is inactive and cannot be used for new requests.");
+        }
+
+        var trimmedTitle = dto.Title!.Trim();
+        var trimmedDescription = dto.Description!.Trim();
+        var priority = dto.Priority!.Value;
+
+        ServiceRequest? createdEntity = null;
+
+        for (var attempt = 1; attempt <= MaxAllocationAttempts; attempt++)
+        {
+            var now = _timeProvider.GetUtcNow().UtcDateTime;
+            var year = now.Year;
+
+            ServiceRequest? candidate = null;
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+            try
+            {
+                // Allocate sequence number and persist request atomically inside the same transaction.
+                var ticketNumber = await _ticketNumberService.AllocateNextTicketNumberAsync(year, cancellationToken);
+
+                candidate = new ServiceRequest
+                {
+                    TicketNumber = ticketNumber,
+                    Title = trimmedTitle,
+                    Description = trimmedDescription,
+                    Priority = priority,
+                    CategoryId = category.Id,
+                    // Server always controls initial status, ID, ticket number, owner, and UTC timestamps.
+                    Status = RequestStatus.Open,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    CreatedByUserId = createdByUserId
+                };
+
+                _dbContext.ServiceRequests.Add(candidate);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+
+                createdEntity = candidate;
+                break;
+            }
+            catch (Exception ex) when (attempt < MaxAllocationAttempts && IsTransientConcurrencyException(ex))
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                if (candidate is not null)
+                {
+                    _dbContext.Entry(candidate).State = EntityState.Detached;
+                }
+
+                // Short linear jitter backoff before retrying transient deadlock/lock contention.
+                await Task.Delay(TimeSpan.FromMilliseconds(25 * attempt), cancellationToken);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                if (candidate is not null)
+                {
+                    _dbContext.Entry(candidate).State = EntityState.Detached;
+                }
+                throw;
+            }
+        }
+
+        if (createdEntity is null)
+        {
+            throw new InvalidOperationException("Failed to allocate a unique ticket number after multiple attempts.");
+        }
 
         var owner = await _dbContext.Users
             .AsNoTracking()
@@ -46,18 +120,22 @@ public class ServiceRequestService : IServiceRequestService
             .Select(u => new { u.FullName, u.Email })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return MapToResponseDto(entity, owner?.FullName, owner?.Email);
+        return ServiceResult<ServiceRequestResponseDto>.Success(
+            MapToResponseDto(createdEntity, owner?.FullName, owner?.Email, category.Name));
     }
 
     public async Task<IReadOnlyList<ServiceRequestResponseDto>> GetAllAsync(
         string currentUserId,
         bool isAdmin,
         RequestStatus? statusFilter = null,
+        int? categoryIdFilter = null,
+        string? search = null,
         CancellationToken cancellationToken = default)
     {
         IQueryable<ServiceRequest> query = _dbContext.ServiceRequests
             .AsNoTracking()
-            .Include(r => r.CreatedByUser);
+            .Include(r => r.CreatedByUser)
+            .Include(r => r.Category);
 
         if (!isAdmin)
         {
@@ -69,6 +147,17 @@ public class ServiceRequestService : IServiceRequestService
             query = query.Where(r => r.Status == statusFilter.Value);
         }
 
+        if (categoryIdFilter.HasValue)
+        {
+            query = query.Where(r => r.CategoryId == categoryIdFilter.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = search.Trim().ToLower();
+            query = query.Where(r => r.TicketNumber.ToLower().Contains(normalizedSearch));
+        }
+
         // Order by Id descending as a deterministic tie-breaker when timestamps match.
         return await query
             .OrderByDescending(r => r.CreatedAt)
@@ -76,6 +165,7 @@ public class ServiceRequestService : IServiceRequestService
             .Select(r => new ServiceRequestResponseDto
             {
                 Id = r.Id,
+                TicketNumber = r.TicketNumber,
                 Title = r.Title,
                 Description = r.Description,
                 Priority = r.Priority,
@@ -84,7 +174,9 @@ public class ServiceRequestService : IServiceRequestService
                 UpdatedAt = r.UpdatedAt,
                 CreatedByUserId = r.CreatedByUserId,
                 CreatedByName = r.CreatedByUser != null ? r.CreatedByUser.FullName : null,
-                CreatedByEmail = r.CreatedByUser != null ? r.CreatedByUser.Email : null
+                CreatedByEmail = r.CreatedByUser != null ? r.CreatedByUser.Email : null,
+                CategoryId = r.CategoryId,
+                CategoryName = r.Category.Name
             })
             .ToListAsync(cancellationToken);
     }
@@ -98,6 +190,7 @@ public class ServiceRequestService : IServiceRequestService
         var entity = await _dbContext.ServiceRequests
             .AsNoTracking()
             .Include(r => r.CreatedByUser)
+            .Include(r => r.Category)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
         if (entity is null)
@@ -111,7 +204,7 @@ public class ServiceRequestService : IServiceRequestService
         }
 
         return ServiceResult<ServiceRequestResponseDto>.Success(
-            MapToResponseDto(entity, entity.CreatedByUser?.FullName, entity.CreatedByUser?.Email));
+            MapToResponseDto(entity, entity.CreatedByUser?.FullName, entity.CreatedByUser?.Email, entity.Category.Name));
     }
 
     public async Task<ServiceResult<ServiceRequestResponseDto>> UpdateStatusAsync(
@@ -121,6 +214,7 @@ public class ServiceRequestService : IServiceRequestService
     {
         var entity = await _dbContext.ServiceRequests
             .Include(r => r.CreatedByUser)
+            .Include(r => r.Category)
             .FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
 
         if (entity is null)
@@ -134,13 +228,38 @@ public class ServiceRequestService : IServiceRequestService
             return ServiceResult<ServiceRequestResponseDto>.Invalid(transitionError);
         }
 
+        // TicketNumber is immutable and never regenerated on updates.
         entity.Status = newStatus;
-        entity.UpdatedAt = DateTime.UtcNow;
+        entity.UpdatedAt = _timeProvider.GetUtcNow().UtcDateTime;
 
         await _dbContext.SaveChangesAsync(cancellationToken);
 
         return ServiceResult<ServiceRequestResponseDto>.Success(
-            MapToResponseDto(entity, entity.CreatedByUser?.FullName, entity.CreatedByUser?.Email));
+            MapToResponseDto(entity, entity.CreatedByUser?.FullName, entity.CreatedByUser?.Email, entity.Category.Name));
+    }
+
+    private static bool IsTransientConcurrencyException(Exception exception)
+    {
+        var current = exception;
+        while (current is not null)
+        {
+            if (current is DbException dbEx)
+            {
+                var message = dbEx.Message;
+                // MySQL deadlock (1213), lock wait timeout (1205), duplicate entry race (1062), SQLite busy/locked.
+                if (message.Contains("deadlock", StringComparison.OrdinalIgnoreCase) ||
+                    message.Contains("lock wait timeout", StringComparison.OrdinalIgnoreCase) ||
+                    message.Contains("database is locked", StringComparison.OrdinalIgnoreCase) ||
+                    message.Contains("SQLITE_BUSY", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            current = current.InnerException;
+        }
+
+        return false;
     }
 
     private static string? ValidateStatusTransition(RequestStatus currentStatus, RequestStatus targetStatus)
@@ -167,9 +286,11 @@ public class ServiceRequestService : IServiceRequestService
     private static ServiceRequestResponseDto MapToResponseDto(
         ServiceRequest entity,
         string? createdByName,
-        string? createdByEmail) => new()
+        string? createdByEmail,
+        string categoryName) => new()
     {
         Id = entity.Id,
+        TicketNumber = entity.TicketNumber,
         Title = entity.Title,
         Description = entity.Description,
         Priority = entity.Priority,
@@ -178,6 +299,8 @@ public class ServiceRequestService : IServiceRequestService
         UpdatedAt = entity.UpdatedAt,
         CreatedByUserId = entity.CreatedByUserId,
         CreatedByName = createdByName,
-        CreatedByEmail = createdByEmail
+        CreatedByEmail = createdByEmail,
+        CategoryId = entity.CategoryId,
+        CategoryName = categoryName
     };
 }

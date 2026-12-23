@@ -44,8 +44,25 @@ public class ServiceRequestsController : ControllerBase
             });
         }
 
-        var created = await _service.CreateAsync(dto, userId, cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
+        var result = await _service.CreateAsync(dto, userId, cancellationToken);
+        return result.Status switch
+        {
+            ServiceResultStatus.Success => CreatedAtAction(
+                nameof(GetById),
+                new { id = result.Data!.Id },
+                result.Data),
+            ServiceResultStatus.ValidationError => BadRequest(new ValidationProblemDetails(
+                new Dictionary<string, string[]>
+                {
+                    ["categoryId"] = [result.ErrorMessage!]
+                })
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "One or more validation errors occurred.",
+                Detail = result.ErrorMessage
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
     }
 
     [HttpGet]
@@ -54,6 +71,8 @@ public class ServiceRequestsController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<IReadOnlyList<ServiceRequestResponseDto>>> GetAll(
         [FromQuery] string? status = null,
+        [FromQuery] string? categoryId = null,
+        [FromQuery] string? search = null,
         CancellationToken cancellationToken = default)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -75,14 +94,42 @@ public class ServiceRequestsController : ControllerBase
             if (Request.Query["status"].Count != 1 || !TryParseStrictStatus(status, out var validated))
             {
                 ModelState.AddModelError("status", InvalidStatusMessage);
-                return ValidationProblem(ModelState);
             }
+            else
+            {
+                parsedStatus = validated;
+            }
+        }
 
-            parsedStatus = validated;
+        int? parsedCategoryId = null;
+
+        if (Request.Query.ContainsKey("categoryId"))
+        {
+            if (Request.Query["categoryId"].Count != 1 ||
+                !int.TryParse(categoryId, out var validCategoryId) ||
+                validCategoryId <= 0)
+            {
+                ModelState.AddModelError("categoryId", "Category ID must be a positive integer.");
+            }
+            else
+            {
+                parsedCategoryId = validCategoryId;
+            }
+        }
+
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
         }
 
         var isAdmin = User.IsInRole(Roles.Admin);
-        var requests = await _service.GetAllAsync(userId, isAdmin, parsedStatus, cancellationToken);
+        var requests = await _service.GetAllAsync(
+            userId,
+            isAdmin,
+            parsedStatus,
+            parsedCategoryId,
+            search,
+            cancellationToken);
         return Ok(requests);
     }
 
