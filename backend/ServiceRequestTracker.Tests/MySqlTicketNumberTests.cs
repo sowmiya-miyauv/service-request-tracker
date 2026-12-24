@@ -15,9 +15,10 @@ using ServiceRequestTracker.Api.Data;
 
 namespace ServiceRequestTracker.Tests;
 
+[Collection("MySqlIntegration")]
 public class MySqlTicketNumberTests
 {
-    private static string? ResolveMySqlTestConnectionString()
+    internal static string? ResolveMySqlTestConnectionString()
     {
         var explicitTestConn = Environment.GetEnvironmentVariable("TEST_MYSQL_CONNECTION");
         if (!string.IsNullOrWhiteSpace(explicitTestConn))
@@ -44,7 +45,7 @@ public class MySqlTicketNumberTests
         return builder.ConnectionString;
     }
 
-    private static async Task ResetTestDatabaseAsync(string connectionString, string? targetMigration = null)
+    internal static async Task ResetTestDatabaseAsync(string connectionString, string? targetMigration = null)
     {
         var builder = new MySqlConnectionStringBuilder(connectionString);
         var dbName = builder.Database;
@@ -270,7 +271,7 @@ public class MySqlTicketNumberTests
         Assert.Equal("SR-2026-0003", created.GetProperty("ticketNumber").GetString());
     }
 
-    private sealed class MySqlWebApplicationFactory : WebApplicationFactory<Program>
+    internal sealed class MySqlWebApplicationFactory : WebApplicationFactory<Program>
     {
         private readonly string _connectionString;
         private readonly TimeProvider _timeProvider;

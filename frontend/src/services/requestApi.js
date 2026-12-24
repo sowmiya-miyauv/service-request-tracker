@@ -2,7 +2,7 @@ import apiClient, { extractApiError } from './apiClient';
 
 export { extractApiError };
 
-export async function getRequests(filters = {}) {
+export async function getRequests(filters = {}, options = {}) {
   const status = typeof filters === 'string' ? filters : filters.status;
   const categoryId = typeof filters === 'object' && filters !== null ? filters.categoryId : null;
   const search = typeof filters === 'object' && filters !== null ? filters.search : null;
@@ -20,6 +20,7 @@ export async function getRequests(filters = {}) {
 
   const response = await apiClient.get('/requests', {
     params: Object.keys(params).length > 0 ? params : undefined,
+    signal: options.signal,
   });
   return response.data;
 }

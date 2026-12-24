@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, RefreshCw, X } from 'lucide-react';
@@ -9,11 +9,8 @@ import RequestTable from '../components/RequestTable';
 import ErrorMessage from '../components/ErrorMessage';
 import { logout } from '../features/auth/authSlice';
 import { fetchAdminCategories } from '../features/categories/categoriesSlice';
-import {
-  clearMessages,
-  fetchRequests,
-  updateServiceRequestStatus,
-} from '../features/requests/requestsSlice';
+import { clearMessages, updateServiceRequestStatus } from '../features/requests/requestsSlice';
+import useRequestSearch from '../hooks/useRequestSearch';
 
 export default function AdminDashboard() {
   const dispatch = useDispatch();
@@ -32,65 +29,26 @@ export default function AdminDashboard() {
   } = useSelector((state) => state.requests);
   const { adminItems: allCategories } = useSelector((state) => state.categories);
 
-  const [searchInput, setSearchInput] = useState(searchQuery);
+  const {
+    searchInput,
+    handleSearchChange,
+    handleSearchSubmit,
+    handleClearSearch,
+    handleStatusChange,
+    handleCategoryChange,
+    handleRefresh: refreshRequests,
+  } = useRequestSearch();
 
   useEffect(() => {
-    dispatch(fetchRequests({ status: 'All', categoryId: 'All', search: '' }));
     dispatch(fetchAdminCategories());
   }, [dispatch]);
-
-  // Debounce backend ticket number search to avoid firing on every keystroke.
-  useEffect(() => {
-    const trimmed = searchInput.trim();
-    if (trimmed === searchQuery.trim()) return undefined;
-
-    const timer = setTimeout(() => {
-      dispatch(
-        fetchRequests({
-          status: selectedFilter,
-          categoryId: selectedCategoryId,
-          search: trimmed,
-        }),
-      );
-    }, 300);
-
-    return () => clearTimeout(timer);
-  }, [searchInput, searchQuery, selectedFilter, selectedCategoryId, dispatch]);
-
-  const handleFilterChange = (filter) => {
-    dispatch(clearMessages());
-    dispatch(
-      fetchRequests({
-        status: filter,
-        categoryId: selectedCategoryId,
-        search: searchInput.trim(),
-      }),
-    );
-  };
-
-  const handleCategoryFilterChange = (categoryId) => {
-    dispatch(clearMessages());
-    dispatch(
-      fetchRequests({
-        status: selectedFilter,
-        categoryId,
-        search: searchInput.trim(),
-      }),
-    );
-  };
 
   const handleUpdateStatus = (id, status) => {
     dispatch(updateServiceRequestStatus({ id, status }));
   };
 
   const handleRefresh = () => {
-    dispatch(
-      fetchRequests({
-        status: selectedFilter,
-        categoryId: selectedCategoryId,
-        search: searchInput.trim(),
-      }),
-    );
+    refreshRequests();
     dispatch(fetchAdminCategories());
   };
 
@@ -98,6 +56,8 @@ export default function AdminDashboard() {
     dispatch(logout());
     navigate('/login', { replace: true });
   };
+
+  const hasActiveSearch = Boolean(searchQuery.trim());
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -140,12 +100,16 @@ export default function AdminDashboard() {
           <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 xl:flex-row xl:items-center xl:justify-between xl:px-5">
             <RequestFilters
               selectedFilter={selectedFilter}
-              onChange={handleFilterChange}
+              onChange={handleStatusChange}
               categories={allCategories}
               selectedCategoryId={selectedCategoryId}
-              onCategoryChange={handleCategoryFilterChange}
+              onCategoryChange={handleCategoryChange}
               searchQuery={searchInput}
-              onSearchChange={setSearchInput}
+              onSearchChange={handleSearchChange}
+              onSearchClear={handleClearSearch}
+              onSearchSubmit={handleSearchSubmit}
+              searchPlaceholder="Search by ticket number, title or employee..."
+              searchLoading={loading && (hasActiveSearch || Boolean(searchInput.trim()))}
               disabled={loading}
             />
 
@@ -163,12 +127,28 @@ export default function AdminDashboard() {
             </button>
           </div>
 
+          {hasActiveSearch && !loading && items.length > 0 && (
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2 text-xs text-slate-600 sm:px-5">
+              <span>
+                Showing {items.length} matching {items.length === 1 ? 'request' : 'requests'}.
+              </span>
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                className="font-medium text-blue-600 hover:text-blue-700"
+              >
+                Clear search
+              </button>
+            </div>
+          )}
+
           <RequestTable
             requests={items}
             loading={loading}
             selectedFilter={selectedFilter}
             selectedCategoryId={selectedCategoryId}
             searchQuery={searchQuery}
+            onClearSearch={handleClearSearch}
             updatingIds={updatingIds}
             onUpdateStatus={handleUpdateStatus}
             totalCount={summary.total}

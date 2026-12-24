@@ -14,8 +14,8 @@ import {
   clearCreateErrors,
   clearMessages,
   createServiceRequest,
-  fetchRequests,
 } from '../features/requests/requestsSlice';
+import useRequestSearch from '../hooks/useRequestSearch';
 
 export default function EmployeeDashboard() {
   const dispatch = useDispatch();
@@ -42,30 +42,20 @@ export default function EmployeeDashboard() {
   } = useSelector((state) => state.categories);
 
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [searchInput, setSearchInput] = useState(searchQuery);
+
+  const {
+    searchInput,
+    handleSearchChange,
+    handleSearchSubmit,
+    handleClearSearch,
+    handleStatusChange,
+    handleCategoryChange,
+    handleRefresh: refreshRequests,
+  } = useRequestSearch();
 
   useEffect(() => {
-    dispatch(fetchRequests({ status: 'All', categoryId: 'All', search: '' }));
     dispatch(fetchActiveCategories());
   }, [dispatch]);
-
-  // Debounce backend ticket number search to avoid firing on every keystroke.
-  useEffect(() => {
-    const trimmed = searchInput.trim();
-    if (trimmed === searchQuery.trim()) return undefined;
-
-    const timer = setTimeout(() => {
-      dispatch(
-        fetchRequests({
-          status: selectedFilter,
-          categoryId: selectedCategoryId,
-          search: trimmed,
-        }),
-      );
-    }, 300);
-
-    return () => clearTimeout(timer);
-  }, [searchInput, searchQuery, selectedFilter, selectedCategoryId, dispatch]);
 
   // Include active categories plus any inactive categories referenced by the employee's historical requests.
   const filterCategories = useMemo(() => {
@@ -101,36 +91,8 @@ export default function EmployeeDashboard() {
     return false;
   };
 
-  const handleFilterChange = (filter) => {
-    dispatch(clearMessages());
-    dispatch(
-      fetchRequests({
-        status: filter,
-        categoryId: selectedCategoryId,
-        search: searchInput.trim(),
-      }),
-    );
-  };
-
-  const handleCategoryFilterChange = (categoryId) => {
-    dispatch(clearMessages());
-    dispatch(
-      fetchRequests({
-        status: selectedFilter,
-        categoryId,
-        search: searchInput.trim(),
-      }),
-    );
-  };
-
   const handleRefresh = () => {
-    dispatch(
-      fetchRequests({
-        status: selectedFilter,
-        categoryId: selectedCategoryId,
-        search: searchInput.trim(),
-      }),
-    );
+    refreshRequests();
     dispatch(fetchActiveCategories());
   };
 
@@ -138,6 +100,8 @@ export default function EmployeeDashboard() {
     dispatch(logout());
     navigate('/login', { replace: true });
   };
+
+  const hasActiveSearch = Boolean(searchQuery.trim());
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -196,12 +160,16 @@ export default function EmployeeDashboard() {
           <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 xl:flex-row xl:items-center xl:justify-between xl:px-5">
             <RequestFilters
               selectedFilter={selectedFilter}
-              onChange={handleFilterChange}
+              onChange={handleStatusChange}
               categories={filterCategories}
               selectedCategoryId={selectedCategoryId}
-              onCategoryChange={handleCategoryFilterChange}
+              onCategoryChange={handleCategoryChange}
               searchQuery={searchInput}
-              onSearchChange={setSearchInput}
+              onSearchChange={handleSearchChange}
+              onSearchClear={handleClearSearch}
+              onSearchSubmit={handleSearchSubmit}
+              searchPlaceholder="Search by ticket number or title..."
+              searchLoading={loading && (hasActiveSearch || Boolean(searchInput.trim()))}
               disabled={loading}
             />
 
@@ -219,12 +187,28 @@ export default function EmployeeDashboard() {
             </button>
           </div>
 
+          {hasActiveSearch && !loading && items.length > 0 && (
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2 text-xs text-slate-600 sm:px-5">
+              <span>
+                Showing {items.length} matching {items.length === 1 ? 'request' : 'requests'}.
+              </span>
+              <button
+                type="button"
+                onClick={handleClearSearch}
+                className="font-medium text-blue-600 hover:text-blue-700"
+              >
+                Clear search
+              </button>
+            </div>
+          )}
+
           <RequestTable
             requests={items}
             loading={loading}
             selectedFilter={selectedFilter}
             selectedCategoryId={selectedCategoryId}
             searchQuery={searchQuery}
+            onClearSearch={handleClearSearch}
             totalCount={summary.total}
             isAdmin={false}
           />

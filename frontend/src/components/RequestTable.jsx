@@ -29,6 +29,7 @@ export default function RequestTable({
   selectedFilter,
   selectedCategoryId = 'All',
   searchQuery = '',
+  onClearSearch,
   updatingIds = {},
   onUpdateStatus,
   totalCount,
@@ -43,8 +44,10 @@ export default function RequestTable({
     );
   }
 
+  const trimmedSearch = typeof searchQuery === 'string' ? searchQuery.trim() : '';
+  const hasSearch = trimmedSearch !== '';
+
   if (requests.length === 0) {
-    const hasSearch = typeof searchQuery === 'string' && searchQuery.trim() !== '';
     const isFiltered =
       (selectedFilter !== 'All' || selectedCategoryId !== 'All' || hasSearch) && totalCount > 0;
     const filterLabel = selectedFilter === 'InProgress' ? 'In Progress' : selectedFilter;
@@ -55,28 +58,49 @@ export default function RequestTable({
           <Inbox className="h-6 w-6" aria-hidden="true" />
         </div>
         <h3 className="mt-3 text-sm font-semibold text-slate-900">
-          {isFiltered ? 'No matching requests' : 'No service requests yet'}
+          {hasSearch
+            ? 'No service requests match your search.'
+            : isFiltered
+              ? 'No matching requests'
+              : 'No service requests yet'}
         </h3>
         <p className="mt-1 max-w-sm text-sm text-slate-500">
-          {isFiltered
-            ? hasSearch
-              ? `No requests matched ticket search "${searchQuery.trim()}" with the current filters.`
-              : selectedFilter !== 'All' && selectedCategoryId !== 'All'
+          {hasSearch
+            ? `No requests matched "${trimmedSearch}"${
+                selectedFilter !== 'All' || selectedCategoryId !== 'All'
+                  ? ' with the active filters'
+                  : ''
+              }.`
+            : isFiltered
+              ? selectedFilter !== 'All' && selectedCategoryId !== 'All'
                 ? `There are no ${filterLabel} requests in the selected category.`
                 : selectedCategoryId !== 'All'
                   ? 'There are no requests in the selected category.'
                   : `There are currently no requests with status ${filterLabel}. Try selecting another filter.`
-            : isAdmin
-              ? 'No employees have submitted service requests yet.'
-              : 'Click "New Request" above to submit your first internal service request.'}
+              : isAdmin
+                ? 'No employees have submitted service requests yet.'
+                : 'Click "New Request" above to submit your first internal service request.'}
         </p>
+        {hasSearch && onClearSearch && (
+          <button
+            type="button"
+            onClick={onClearSearch}
+            className="mt-4 inline-flex items-center rounded-md border border-slate-300 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            Clear search
+          </button>
+        )}
       </div>
     );
   }
 
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+      <table
+        className={`min-w-full divide-y divide-slate-200 text-left text-sm transition-opacity ${
+          loading ? 'opacity-60' : 'opacity-100'
+        }`}
+      >
         <thead className="bg-slate-50">
           <tr>
             <th scope="col" className="whitespace-nowrap px-4 py-3 font-medium text-slate-600">

@@ -70,9 +70,7 @@ public class ServiceRequestsController : ControllerBase
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<IReadOnlyList<ServiceRequestResponseDto>>> GetAll(
-        [FromQuery] string? status = null,
-        [FromQuery] string? categoryId = null,
-        [FromQuery] string? search = null,
+        [FromQuery] ServiceRequestQueryDto query,
         CancellationToken cancellationToken = default)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -91,7 +89,7 @@ public class ServiceRequestsController : ControllerBase
         // Parse query parameter manually so numeric values like ?status=0 are rejected cleanly.
         if (Request.Query.ContainsKey("status"))
         {
-            if (Request.Query["status"].Count != 1 || !TryParseStrictStatus(status, out var validated))
+            if (Request.Query["status"].Count != 1 || !TryParseStrictStatus(query.Status, out var validated))
             {
                 ModelState.AddModelError("status", InvalidStatusMessage);
             }
@@ -106,7 +104,7 @@ public class ServiceRequestsController : ControllerBase
         if (Request.Query.ContainsKey("categoryId"))
         {
             if (Request.Query["categoryId"].Count != 1 ||
-                !int.TryParse(categoryId, out var validCategoryId) ||
+                !int.TryParse(query.CategoryId, out var validCategoryId) ||
                 validCategoryId <= 0)
             {
                 ModelState.AddModelError("categoryId", "Category ID must be a positive integer.");
@@ -114,6 +112,30 @@ public class ServiceRequestsController : ControllerBase
             else
             {
                 parsedCategoryId = validCategoryId;
+            }
+        }
+
+        string? normalizedSearch = null;
+
+        if (Request.Query.ContainsKey("search"))
+        {
+            if (Request.Query["search"].Count != 1)
+            {
+                ModelState.AddModelError("search", "Only a single search query parameter is supported.");
+            }
+            else if (!string.IsNullOrWhiteSpace(query.Search))
+            {
+                var trimmedSearch = query.Search.Trim();
+                if (trimmedSearch.Length > ServiceRequestQueryDto.MaxSearchLength)
+                {
+                    ModelState.AddModelError(
+                        "search",
+                        $"Search query cannot exceed {ServiceRequestQueryDto.MaxSearchLength} characters.");
+                }
+                else
+                {
+                    normalizedSearch = trimmedSearch;
+                }
             }
         }
 
@@ -128,7 +150,7 @@ public class ServiceRequestsController : ControllerBase
             isAdmin,
             parsedStatus,
             parsedCategoryId,
-            search,
+            normalizedSearch,
             cancellationToken);
         return Ok(requests);
     }

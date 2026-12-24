@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import {
   createRequest as createRequestApi,
@@ -32,7 +33,7 @@ function extractHistoricalCategories(allRequests) {
 
 export const fetchRequests = createAsyncThunk(
   'requests/fetchRequests',
-  async (filters, { getState, rejectWithValue }) => {
+  async (filters, { getState, rejectWithValue, signal }) => {
     const state = getState().requests;
     const activeStatus =
       typeof filters === 'string'
@@ -52,15 +53,18 @@ export const fetchRequests = createAsyncThunk(
       activeStatus === 'All' && activeCategoryId === 'All' && trimmedSearch === '';
 
     try {
-      const items = await getRequestsApi({
-        status: activeStatus,
-        categoryId: activeCategoryId,
-        search: trimmedSearch,
-      });
+      const items = await getRequestsApi(
+        {
+          status: activeStatus,
+          categoryId: activeCategoryId,
+          search: trimmedSearch,
+        },
+        { signal },
+      );
       // Keep summary counts and historical category references accurate across all visible requests.
       const allItems = isUnfiltered
         ? items
-        : await getRequestsApi({ status: 'All', categoryId: 'All', search: '' });
+        : await getRequestsApi({ status: 'All', categoryId: 'All', search: '' }, { signal });
 
       return {
         items,
@@ -68,9 +72,12 @@ export const fetchRequests = createAsyncThunk(
         historicalCategories: extractHistoricalCategories(allItems),
         filter: activeStatus,
         categoryId: activeCategoryId,
-        search: activeSearch,
+        search: trimmedSearch,
       };
     } catch (error) {
+      if (axios.isCancel(error) || error?.name === 'AbortError' || signal.aborted) {
+        return rejectWithValue({ aborted: true });
+      }
       return rejectWithValue(extractApiError(error, 'Failed to load service requests.'));
     }
   },
@@ -128,6 +135,7 @@ const initialState = {
   selectedFilter: 'All',
   selectedCategoryId: 'All',
   searchQuery: '',
+  activeFetchRequestId: null,
   loading: false,
   creating: false,
   updatingIds: {},
@@ -161,12 +169,18 @@ const requestsSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchRequests.pending, (state) => {
+      .addCase(fetchRequests.pending, (state, action) => {
         state.loading = true;
         state.error = null;
+        state.activeFetchRequestId = action.meta.requestId;
       })
       .addCase(fetchRequests.fulfilled, (state, action) => {
+        // Ignore stale responses that completed out of order after a newer request started.
+        if (state.activeFetchRequestId && state.activeFetchRequestId !== action.meta.requestId) {
+          return;
+        }
         state.loading = false;
+        state.activeFetchRequestId = null;
         state.items = action.payload.items;
         state.summary = action.payload.summary;
         state.historicalCategories = action.payload.historicalCategories;
@@ -175,7 +189,19 @@ const requestsSlice = createSlice({
         state.searchQuery = action.payload.search;
       })
       .addCase(fetchRequests.rejected, (state, action) => {
+        if (
+          action.meta.aborted ||
+          action.payload?.aborted ||
+          (state.activeFetchRequestId && state.activeFetchRequestId !== action.meta.requestId)
+        ) {
+          if (state.activeFetchRequestId === action.meta.requestId) {
+            state.loading = false;
+            state.activeFetchRequestId = null;
+          }
+          return;
+        }
         state.loading = false;
+        state.activeFetchRequestId = null;
         state.error = action.payload?.message || 'Failed to load service requests.';
       })
       .addCase(createServiceRequest.pending, (state) => {

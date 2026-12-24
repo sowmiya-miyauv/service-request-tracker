@@ -132,16 +132,51 @@ public class ServiceRequestService : IServiceRequestService
         string? search = null,
         CancellationToken cancellationToken = default)
     {
+        // 1. Base read-only IQueryable with navigation properties for single-query projection.
         IQueryable<ServiceRequest> query = _dbContext.ServiceRequests
             .AsNoTracking()
             .Include(r => r.CreatedByUser)
             .Include(r => r.Category);
 
+        // 2. Apply role-based access and ownership restrictions first.
         if (!isAdmin)
         {
             query = query.Where(r => r.CreatedByUserId == currentUserId);
         }
 
+        // 3. Apply role-scoped search conditions in SQL using escaped LIKE wildcards.
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var trimmedSearch = search.Trim();
+            if (trimmedSearch.Length > ServiceRequestQueryDto.MaxSearchLength)
+            {
+                throw new ArgumentException(
+                    $"Search query cannot exceed {ServiceRequestQueryDto.MaxSearchLength} characters.",
+                    nameof(search));
+            }
+
+            var likePattern = BuildContainsLikePattern(trimmedSearch);
+
+            if (isAdmin)
+            {
+                query = query.Where(r =>
+                    EF.Functions.Like(r.TicketNumber.ToLower(), likePattern, "!") ||
+                    EF.Functions.Like(r.Title.ToLower(), likePattern, "!") ||
+                    (r.CreatedByUser != null && (
+                        EF.Functions.Like(r.CreatedByUser.FullName.ToLower(), likePattern, "!") ||
+                        (r.CreatedByUser.Email != null &&
+                         EF.Functions.Like(r.CreatedByUser.Email.ToLower(), likePattern, "!")))));
+            }
+            else
+            {
+                // Employees can only search their own ticket numbers and request titles.
+                query = query.Where(r =>
+                    EF.Functions.Like(r.TicketNumber.ToLower(), likePattern, "!") ||
+                    EF.Functions.Like(r.Title.ToLower(), likePattern, "!"));
+            }
+        }
+
+        // 4. Apply existing status and category filters with AND semantics.
         if (statusFilter.HasValue)
         {
             query = query.Where(r => r.Status == statusFilter.Value);
@@ -152,13 +187,7 @@ public class ServiceRequestService : IServiceRequestService
             query = query.Where(r => r.CategoryId == categoryIdFilter.Value);
         }
 
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var normalizedSearch = search.Trim().ToLower();
-            query = query.Where(r => r.TicketNumber.ToLower().Contains(normalizedSearch));
-        }
-
-        // Order by Id descending as a deterministic tie-breaker when timestamps match.
+        // 5. Apply deterministic sorting, project to DTO, and execute asynchronously.
         return await query
             .OrderByDescending(r => r.CreatedAt)
             .ThenByDescending(r => r.Id)
@@ -179,6 +208,18 @@ public class ServiceRequestService : IServiceRequestService
                 CategoryName = r.Category.Name
             })
             .ToListAsync(cancellationToken);
+    }
+
+    private static string BuildContainsLikePattern(string term)
+    {
+        // Use '!' as the SQL LIKE escape character so '%' and '_' and '\' are matched literally on both MySQL and SQLite.
+        var escaped = term
+            .ToLowerInvariant()
+            .Replace("!", "!!", StringComparison.Ordinal)
+            .Replace("%", "!%", StringComparison.Ordinal)
+            .Replace("_", "!_", StringComparison.Ordinal);
+
+        return $"%{escaped}%";
     }
 
     public async Task<ServiceResult<ServiceRequestResponseDto>> GetByIdAsync(

@@ -19,7 +19,7 @@ A full-stack internal service request tracking application with **ASP.NET Core I
 - Create service requests with title, description, priority (`Low`, `Medium`, `High`), and required active category (`categoryId`).
 - Server-controlled defaults (`Id`, `TicketNumber`, `Status = Open`, `CreatedByUserId`, UTC `CreatedAt`/`UpdatedAt`).
 - Newest-first ordering (`CreatedAt DESC, Id DESC`).
-- Server-side status filtering (`All`, `Open`, `InProgress`, `Resolved`), category filtering (`?categoryId={id}`), and case-insensitive exact/partial ticket number search (`?search=SR-2026`).
+- Server-side status filtering (`All`, `Open`, `InProgress`, `Resolved`), category filtering (`?categoryId={id}`), and unified case-insensitive partial/exact search (`?search=...` across role-permitted fields).
 - Strict sequential status workflow enforced on the backend: `Open → InProgress → Resolved` (ticket numbers remain immutable).
 - Role-scoped dashboard summary cards (`Total Requests`, `Open`, `In Progress`, `Resolved`).
 - Strict string enum validation rejecting integer tokens (`2`), numeric strings (`"2"`), and undefined names.
@@ -97,6 +97,21 @@ MySQL 8.0 (service_request_tracker)
 - **Nullable `CreatedByUserId` Foreign Key for Non-Destructive Migration**: Keeps existing pre-auth rows intact while always populating `CreatedByUserId` from the JWT claim on every newly created request.
 - **No Hardcoded Secrets**: `Jwt:SigningKey`, `SeedAdmin:Email`, and `SeedAdmin:Password` are loaded exclusively from environment variables or `dotnet user-secrets`.
 
+## Search Functionality & Permissions
+
+The unified search bar (`SearchBar` + `GET /api/requests?search=...`) supports case-insensitive exact and partial matching, trims whitespace, ignores blank searches, rejects queries over 150 characters (`400 Bad Request`), and combines with `status` and `categoryId` filters using `AND` semantics.
+
+| Role | Scope | Searchable Fields (`OR`) |
+|---|---|---|
+| **Employee** | Own requests only | `TicketNumber`, `Title` |
+| **Admin** | All requests | `TicketNumber`, `Title`, `CreatedByUser.FullName`, `CreatedByUser.Email` |
+
+### Database Search & Debounce Decisions
+- **SQL-Side Execution (`EF.Functions.Like`)**: Search predicates are composed on `IQueryable<ServiceRequest>` (`AsNoTracking()`) using `EF.Functions.Like(..., pattern, "!")` before sorting, projection, and `ToListAsync()`. Wildcard characters (`%`, `_`, `!`) are escaped so user input cannot act as SQL wildcards.
+- **No N+1 Queries**: `CreatedByUser` and `Category` are projected in a single SQL `LEFT JOIN` / `INNER JOIN` query.
+- **Index & Performance Note**: Existing B-tree indexes (`TicketNumber`, `CreatedByUserId`, `Status`, `CategoryId`, `CreatedAt`, `NormalizedEmail`) cover ownership, filtering, sorting, and unique lookups. Because leading-wildcard substring searches (`%term%`) cannot use standard MySQL B-tree indexes, no extra B-tree indexes were added on `Title` or `FullName`; at higher scale, MySQL `FULLTEXT` indexes or dedicated search indexing can be introduced if needed.
+- **Frontend Debounce & Stale Request Cancellation**: `useRequestSearch` debounces typing by **400 ms**, triggers immediate search on **Enter**, cancels in-flight Axios requests via `AbortController` (`thunkAPI.signal`), and discards out-of-order responses using `activeFetchRequestId` in `requestsSlice`.
+
 ## Ticket Number Generation & Concurrency
 
 - **Format**: `SR-YYYY-NNNN` (e.g., `SR-2026-0001`, `SR-2027-0001`, `SR-2026-10000` without truncation above 9,999).
@@ -122,6 +137,7 @@ service-request-tracker/
 │   │   │   ├── AuthDtos.cs
 │   │   │   ├── CategoryDtos.cs
 │   │   │   ├── CreateServiceRequestDto.cs
+│   │   │   ├── ServiceRequestQueryDto.cs
 │   │   │   ├── ServiceRequestResponseDto.cs
 │   │   │   └── UpdateRequestStatusDto.cs
 │   │   ├── Enums/
@@ -156,7 +172,9 @@ service-request-tracker/
 │   │   ├── AuthAndAuthorizationTests.cs
 │   │   ├── CategoryManagementTests.cs
 │   │   ├── CustomWebApplicationFactory.cs
+│   │   ├── MySqlSearchTests.cs
 │   │   ├── MySqlTicketNumberTests.cs
+│   │   ├── SearchTests.cs
 │   │   ├── ServiceRequestsApiTests.cs
 │   │   └── TicketNumberTests.cs
 │   └── ServiceRequestTracker.sln
@@ -173,12 +191,15 @@ service-request-tracker/
 │   │   │   ├── RequestFilters.jsx
 │   │   │   ├── RequestForm.jsx
 │   │   │   ├── RequestTable.jsx
+│   │   │   ├── SearchBar.jsx
 │   │   │   ├── StatusBadge.jsx
 │   │   │   └── SummaryCards.jsx
 │   │   ├── features/
 │   │   │   ├── auth/authSlice.js
 │   │   │   ├── categories/categoriesSlice.js
 │   │   │   └── requests/requestsSlice.js
+│   │   ├── hooks/
+│   │   │   └── useRequestSearch.js
 │   │   ├── pages/
 │   │   │   ├── AdminCategoriesPage.jsx
 │   │   │   ├── AdminDashboard.jsx
@@ -390,13 +411,19 @@ curl -X POST http://localhost:5050/api/requests \
   }'
 ```
 
-Filter by category, status, and exact or partial case-insensitive ticket number:
+Search by ticket number, request title, or (Admin only) employee name/email, and combine with filters:
 
 ```bash
+curl "http://localhost:5050/api/requests?search=laptop" \
+  -H "Authorization: Bearer EMPLOYEE_JWT"
+
 curl "http://localhost:5050/api/requests?search=SR-2026-0001" \
   -H "Authorization: Bearer EMPLOYEE_JWT"
 
-curl "http://localhost:5050/api/requests?search=sr-2026&categoryId=1&status=Open" \
+curl "http://localhost:5050/api/requests?search=Kumar" \
+  -H "Authorization: Bearer ADMIN_JWT"
+
+curl "http://localhost:5050/api/requests?search=laptop&categoryId=1&status=Open" \
   -H "Authorization: Bearer ADMIN_JWT"
 ```
 
@@ -430,8 +457,10 @@ Run the full xUnit integration test suite (isolated relational SQLite in-memory 
 dotnet test backend/ServiceRequestTracker.sln
 ```
 
-**71 integration tests** (SQLite in-memory + real MySQL `service_request_tracker_test`) cover:
-- Automatic `SR-YYYY-NNNN` ticket generation, sequential numbering, >9999 formatting (`SR-2026-10000`), UTC calendar-year sequence resets via injectable `TimeProvider`, immutability across updates, exact/partial/case-insensitive `?search=` with ownership isolation.
+**84 backend integration tests** (SQLite in-memory + real MySQL `service_request_tracker_test`) and **4 frontend Vitest tests** (`cd frontend && npm test`) cover:
+- Unified search across exact/partial ticket numbers, request titles, and Admin-only employee name/email; Employee isolation from other users' requests and from Employee-role name/email matching; wildcard escaping (`%`, `_`, `\`), empty/whitespace handling, >150 character rejection (`400`), combined `?search=&status=&categoryId=`, and MySQL 8.0 CI collation verification.
+- Frontend 400ms debounce, Enter immediate submit, clear search preserving filters, and stale response cancellation (`AbortController`).
+- Automatic `SR-YYYY-NNNN` ticket generation, sequential numbering, >9999 formatting (`SR-2026-10000`), UTC calendar-year sequence resets via injectable `TimeProvider`, immutability across updates.
 - Real MySQL concurrency (20 simultaneous `POST /api/requests` calls), restart persistence, and chronological migration backfill (`AddTicketNumbersAndSequences`).
 - Default category seeding & idempotency, active vs. admin listings, CRUD, case-insensitive duplicate rejection (`409`), empty name rejection (`400`), deactivation/reactivation, and RBAC (`401`/`403`).
 - Request creation requiring a valid active category, blocking inactive categories for new requests, preserving historical category names on existing requests, and combined `?categoryId=&status=` filtering.
@@ -448,13 +477,12 @@ dotnet test backend/ServiceRequestTracker.sln
 
 - No token refresh endpoint (users sign in again after the JWT expires; default lifetime is 60 minutes).
 - No password recovery, email verification, request assignment, or additional roles (kept intentionally out of scope).
-- No pagination or search box on the request table.
-- Summary card counts trigger an extra unfiltered `GET /api/requests` request when a status-specific filter is active.
-- Interactive browser UI click-through verification was not automated in this session because the browser MCP server was unavailable; all API/role workflows and production builds were verified directly.
+- No pagination on the request table; substring search (`%term%`) performs a table/index scan in MySQL rather than B-tree prefix lookup.
+- Summary card counts trigger an extra unfiltered `GET /api/requests` request when a status, category, or search filter is active.
+- Interactive browser UI click-through verification was not automated in this session because the browser MCP server was unavailable; frontend unit/integration tests (Vitest), API/role workflows, and production builds were verified directly.
 
 ## Future Improvements
 
 - Add JWT refresh tokens or HttpOnly cookie storage for hardened session handling.
-- Add pagination, search, and a dedicated summary counts endpoint.
+- Add pagination, MySQL `FULLTEXT` indexing for large request volumes, and a dedicated summary counts endpoint.
 - Add request comments and status change audit history (recording which Admin updated each request).
-- Add frontend unit/integration tests (Vitest + React Testing Library).

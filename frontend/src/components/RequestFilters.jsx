@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react';
+import SearchBar from './SearchBar';
 
 const FILTER_OPTIONS = [
   { value: 'All', label: 'All' },
@@ -15,6 +15,10 @@ export default function RequestFilters({
   onCategoryChange,
   searchQuery = '',
   onSearchChange,
+  onSearchClear,
+  onSearchSubmit,
+  searchPlaceholder,
+  searchLoading = false,
   disabled,
 }) {
   return (
@@ -70,30 +74,14 @@ export default function RequestFilters({
       )}
 
       {onSearchChange && (
-        <div className="relative flex-1 min-w-[200px] sm:flex-initial">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-            aria-hidden="true"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search ticket # (e.g. SR-2026)"
-            aria-label="Search by ticket number"
-            className="w-full rounded-md border border-slate-300 bg-white py-1.5 pl-8 pr-8 text-sm text-slate-700 shadow-sm placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200 sm:w-56"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => onSearchChange('')}
-              aria-label="Clear ticket number search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
+        <SearchBar
+          value={searchQuery}
+          onChange={onSearchChange}
+          onClear={onSearchClear}
+          onSubmit={onSearchSubmit}
+          placeholder={searchPlaceholder}
+          loading={searchLoading}
+        />
       )}
     </div>
   );
