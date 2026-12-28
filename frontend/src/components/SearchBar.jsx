@@ -18,7 +18,7 @@ export default function SearchBar({
   };
 
   return (
-    <div className="relative flex-1 min-w-[240px] sm:flex-initial sm:w-80">
+    <div className="relative flex-1 min-w-[240px] sm:flex-initial sm:w-96">
       <label htmlFor="request-search-input" className="sr-only">
         {label}
       </label>

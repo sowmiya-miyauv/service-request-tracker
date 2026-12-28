@@ -102,6 +102,19 @@ public class MySqlSearchTests
         // Employee cannot match by employee name or email on MySQL.
         var empByName = await kumarClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=Kumar");
         Assert.Empty(empByName!);
+
+        // Description search works case-insensitively on MySQL and enforces ownership.
+        var adminByDesc1 = await adminClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=CLEANUP");
+        Assert.Single(adminByDesc1!);
+
+        var adminByDesc2 = await adminClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=replace");
+        Assert.Single(adminByDesc2!);
+
+        var empByOwnDesc = await kumarClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=cleanup");
+        Assert.Single(empByOwnDesc!);
+
+        var empByOtherDesc = await kumarClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=replace");
+        Assert.Empty(empByOtherDesc!);
     }
 }
 

@@ -162,6 +162,7 @@ public class ServiceRequestService : IServiceRequestService
                 query = query.Where(r =>
                     EF.Functions.Like(r.TicketNumber.ToLower(), likePattern, "!") ||
                     EF.Functions.Like(r.Title.ToLower(), likePattern, "!") ||
+                    EF.Functions.Like(r.Description.ToLower(), likePattern, "!") ||
                     (r.CreatedByUser != null && (
                         EF.Functions.Like(r.CreatedByUser.FullName.ToLower(), likePattern, "!") ||
                         (r.CreatedByUser.Email != null &&
@@ -169,10 +170,11 @@ public class ServiceRequestService : IServiceRequestService
             }
             else
             {
-                // Employees can only search their own ticket numbers and request titles.
+                // Employees can only search their own ticket numbers, request titles, and descriptions.
                 query = query.Where(r =>
                     EF.Functions.Like(r.TicketNumber.ToLower(), likePattern, "!") ||
-                    EF.Functions.Like(r.Title.ToLower(), likePattern, "!"));
+                    EF.Functions.Like(r.Title.ToLower(), likePattern, "!") ||
+                    EF.Functions.Like(r.Description.ToLower(), likePattern, "!"));
             }
         }
 

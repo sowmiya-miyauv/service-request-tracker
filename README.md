@@ -103,8 +103,8 @@ The unified search bar (`SearchBar` + `GET /api/requests?search=...`) supports c
 
 | Role | Scope | Searchable Fields (`OR`) |
 |---|---|---|
-| **Employee** | Own requests only | `TicketNumber`, `Title` |
-| **Admin** | All requests | `TicketNumber`, `Title`, `CreatedByUser.FullName`, `CreatedByUser.Email` |
+| **Employee** | Own requests only | `TicketNumber`, `Title`, `Description` |
+| **Admin** | All requests | `TicketNumber`, `Title`, `Description`, `CreatedByUser.FullName`, `CreatedByUser.Email` |
 
 ### Database Search & Debounce Decisions
 - **SQL-Side Execution (`EF.Functions.Like`)**: Search predicates are composed on `IQueryable<ServiceRequest>` (`AsNoTracking()`) using `EF.Functions.Like(..., pattern, "!")` before sorting, projection, and `ToListAsync()`. Wildcard characters (`%`, `_`, `!`) are escaped so user input cannot act as SQL wildcards.
@@ -411,7 +411,7 @@ curl -X POST http://localhost:5050/api/requests \
   }'
 ```
 
-Search by ticket number, request title, or (Admin only) employee name/email, and combine with filters:
+Search by ticket number, request title, description, or (Admin only) employee name/email, and combine with filters:
 
 ```bash
 curl "http://localhost:5050/api/requests?search=laptop" \
@@ -457,8 +457,8 @@ Run the full xUnit integration test suite (isolated relational SQLite in-memory 
 dotnet test backend/ServiceRequestTracker.sln
 ```
 
-**84 backend integration tests** (SQLite in-memory + real MySQL `service_request_tracker_test`) and **4 frontend Vitest tests** (`cd frontend && npm test`) cover:
-- Unified search across exact/partial ticket numbers, request titles, and Admin-only employee name/email; Employee isolation from other users' requests and from Employee-role name/email matching; wildcard escaping (`%`, `_`, `\`), empty/whitespace handling, >150 character rejection (`400`), combined `?search=&status=&categoryId=`, and MySQL 8.0 CI collation verification.
+**86 backend integration tests** (SQLite in-memory + real MySQL `service_request_tracker_test`) and **4 frontend Vitest tests** (`cd frontend && npm test`) cover:
+- Unified search across exact/partial ticket numbers, request titles, descriptions, and Admin-only employee name/email; Employee isolation from other users' requests and from Employee-role name/email matching; wildcard escaping (`%`, `_`, `\`), empty/whitespace handling, >150 character rejection (`400`), combined `?search=&status=&categoryId=`, and MySQL 8.0 CI collation verification.
 - Frontend 400ms debounce, Enter immediate submit, clear search preserving filters, and stale response cancellation (`AbortController`).
 - Automatic `SR-YYYY-NNNN` ticket generation, sequential numbering, >9999 formatting (`SR-2026-10000`), UTC calendar-year sequence resets via injectable `TimeProvider`, immutability across updates.
 - Real MySQL concurrency (20 simultaneous `POST /api/requests` calls), restart persistence, and chronological migration backfill (`AddTicketNumbersAndSequences`).

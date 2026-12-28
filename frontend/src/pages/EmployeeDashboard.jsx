@@ -168,7 +168,7 @@ export default function EmployeeDashboard() {
               onSearchChange={handleSearchChange}
               onSearchClear={handleClearSearch}
               onSearchSubmit={handleSearchSubmit}
-              searchPlaceholder="Search by ticket number or title..."
+              searchPlaceholder="Search by ticket, title, or description..."
               searchLoading={loading && (hasActiveSearch || Boolean(searchInput.trim()))}
               disabled={loading}
             />

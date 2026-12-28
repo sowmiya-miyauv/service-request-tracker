@@ -131,12 +131,12 @@ describe('SearchBar and Dashboard Search', () => {
         onChange={onChange}
         onClear={onClear}
         onSubmit={onSubmit}
-        placeholder="Search by ticket number or title..."
+        placeholder="Search by ticket, title, or description..."
         loading
       />,
     );
 
-    const input = screen.getByPlaceholderText('Search by ticket number or title...');
+    const input = screen.getByPlaceholderText('Search by ticket, title, or description...');
     expect(input).toHaveValue('laptop');
     expect(screen.getByLabelText('Searching requests')).toBeInTheDocument();
 
@@ -157,7 +157,7 @@ describe('SearchBar and Dashboard Search', () => {
 
     expect(requestApi.getRequests).toHaveBeenCalledTimes(1);
 
-    const input = screen.getByPlaceholderText('Search by ticket number or title...');
+    const input = screen.getByPlaceholderText('Search by ticket, title, or description...');
     fireEvent.change(input, { target: { value: 'l' } });
     fireEvent.change(input, { target: { value: 'la' } });
     fireEvent.change(input, { target: { value: 'laptop' } });
@@ -201,7 +201,7 @@ describe('SearchBar and Dashboard Search', () => {
 
     // Enter a search that yields 0 matches
     requestApi.getRequests.mockResolvedValueOnce([]).mockResolvedValueOnce(SAMPLE_REQUESTS);
-    const input = screen.getByPlaceholderText('Search by ticket number, title or employee...');
+    const input = screen.getByPlaceholderText('Search by ticket, title, description, or employee...');
     fireEvent.change(input, { target: { value: 'nonexistent' } });
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
 
@@ -262,7 +262,7 @@ describe('SearchBar and Dashboard Search', () => {
       return Promise.resolve(SAMPLE_REQUESTS);
     });
 
-    const input = screen.getByPlaceholderText('Search by ticket number or title...');
+    const input = screen.getByPlaceholderText('Search by ticket, title, or description...');
 
     // Trigger first slow search immediately via Enter and allow it to enter flight
     fireEvent.change(input, { target: { value: 'old' } });

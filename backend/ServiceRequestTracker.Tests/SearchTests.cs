@@ -85,9 +85,67 @@ public class SearchTests : IDisposable
         Assert.Single(adminMatches!);
         Assert.Equal(_kumarLaptop.GetProperty("id").GetInt32(), adminMatches![0].GetProperty("id").GetInt32());
 
+        // Search by title: "  network  " -> Priya's request.
         var priyaMatches = await _priyaClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=  network  ");
         Assert.Single(priyaMatches!);
         Assert.Equal(_priyaNetwork.GetProperty("id").GetInt32(), priyaMatches![0].GetProperty("id").GetInt32());
+    }
+
+    [Fact]
+    public async Task SearchByDescription_IsCaseInsensitiveSupportsPartialMatchesAndEnforcesOwnership()
+    {
+        // Admin matches description-only terms across employees (case-insensitive & partial).
+        var adminFlickers = await _adminClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=FLICKERS");
+        Assert.Single(adminFlickers!);
+        Assert.Equal(_kumarLaptop.GetProperty("id").GetInt32(), adminFlickers![0].GetProperty("id").GetInt32());
+
+        var adminCannotReach = await _adminClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=cannot%20reach");
+        Assert.Single(adminCannotReach!);
+        Assert.Equal(_priyaNetwork.GetProperty("id").GetInt32(), adminCannotReach![0].GetProperty("id").GetInt32());
+
+        // Employee matches own request description.
+        var kumarServer = await _kumarClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=server");
+        Assert.Single(kumarServer!);
+        Assert.Equal(_kumarSpecial.GetProperty("id").GetInt32(), kumarServer![0].GetProperty("id").GetInt32());
+
+        // Ownership isolation: Kumar cannot match Priya's request via description.
+        var kumarSearchesPriyaDesc = await _kumarClient.GetFromJsonAsync<List<JsonElement>>("/api/requests?search=cannot%20reach");
+        Assert.Empty(kumarSearchesPriyaDesc!);
+
+        // Combined description search + status + category filters (AND semantics).
+        var combined = await _adminClient.GetFromJsonAsync<List<JsonElement>>(
+            $"/api/requests?search=cannot%20reach&status=InProgress&categoryId={_networkId}");
+        Assert.Single(combined!);
+        Assert.Equal(_priyaNetwork.GetProperty("id").GetInt32(), combined![0].GetProperty("id").GetInt32());
+
+        var combinedNone = await _adminClient.GetFromJsonAsync<List<JsonElement>>(
+            $"/api/requests?search=cannot%20reach&status=Open&categoryId={_networkId}");
+        Assert.Empty(combinedNone!);
+    }
+
+    [Fact]
+    public async Task SpecialWildcardCharactersInDescription_AreEscapedSafely()
+    {
+        var descWildcardReq = await CreateRequestAsync(
+            _kumarClient,
+            "Memory alert",
+            "Usage spiked 80% on node_a",
+            "Medium",
+            _hardwareId);
+
+        var percentMatches = await _adminClient.GetFromJsonAsync<List<JsonElement>>(
+            $"/api/requests?search={Uri.EscapeDataString("80%")}");
+        Assert.Single(percentMatches!);
+        Assert.Equal(descWildcardReq.GetProperty("id").GetInt32(), percentMatches![0].GetProperty("id").GetInt32());
+
+        var underscoreMatches = await _adminClient.GetFromJsonAsync<List<JsonElement>>(
+            $"/api/requests?search={Uri.EscapeDataString("node_a")}");
+        Assert.Single(underscoreMatches!);
+        Assert.Equal(descWildcardReq.GetProperty("id").GetInt32(), underscoreMatches![0].GetProperty("id").GetInt32());
+
+        var nonMatchingChar = await _adminClient.GetFromJsonAsync<List<JsonElement>>(
+            $"/api/requests?search={Uri.EscapeDataString("nodeXa")}");
+        Assert.Empty(nonMatchingChar!);
     }
 
     [Fact]

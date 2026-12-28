@@ -108,7 +108,7 @@ export default function AdminDashboard() {
               onSearchChange={handleSearchChange}
               onSearchClear={handleClearSearch}
               onSearchSubmit={handleSearchSubmit}
-              searchPlaceholder="Search by ticket number, title or employee..."
+              searchPlaceholder="Search by ticket, title, description, or employee..."
               searchLoading={loading && (hasActiveSearch || Boolean(searchInput.trim()))}
               disabled={loading}
             />
