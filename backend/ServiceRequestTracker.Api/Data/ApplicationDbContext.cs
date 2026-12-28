@@ -15,6 +15,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<ServiceRequest> ServiceRequests => Set<ServiceRequest>();
     public DbSet<RequestCategory> RequestCategories => Set<RequestCategory>();
     public DbSet<TicketSequence> TicketSequences => Set<TicketSequence>();
+    public DbSet<RequestComment> RequestComments => Set<RequestComment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -141,6 +142,44 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
             entity.HasIndex(e => e.CreatedAt);
             entity.HasIndex(e => e.CreatedByUserId);
             entity.HasIndex(e => e.CategoryId);
+        });
+
+        modelBuilder.Entity<RequestComment>(entity =>
+        {
+            entity.ToTable("request_comments");
+
+            entity.HasKey(e => e.Id);
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedOnAdd();
+
+            entity.Property(e => e.ServiceRequestId)
+                .IsRequired();
+
+            entity.HasOne(e => e.ServiceRequest)
+                .WithMany(r => r.Comments)
+                .HasForeignKey(e => e.ServiceRequestId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.Property(e => e.UserId)
+                .IsRequired()
+                .HasMaxLength(255);
+
+            entity.HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.Property(e => e.Content)
+                .IsRequired()
+                .HasMaxLength(2000);
+
+            entity.Property(e => e.CreatedAt)
+                .IsRequired()
+                .HasConversion(utcDateTimeConverter);
+
+            entity.HasIndex(e => new { e.ServiceRequestId, e.CreatedAt, e.Id });
+            entity.HasIndex(e => e.UserId);
         });
     }
 }

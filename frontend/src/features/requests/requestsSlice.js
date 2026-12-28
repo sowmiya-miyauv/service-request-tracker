@@ -1,8 +1,10 @@
 import axios from 'axios';
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import {
+  addRequestComment as addRequestCommentApi,
   createRequest as createRequestApi,
   extractApiError,
+  getRequestComments as getRequestCommentsApi,
   getRequests as getRequestsApi,
   updateRequestStatus as updateRequestStatusApi,
 } from '../../services/requestApi';
@@ -123,6 +125,30 @@ export const updateServiceRequestStatus = createAsyncThunk(
   },
 );
 
+export const fetchRequestComments = createAsyncThunk(
+  'requests/fetchRequestComments',
+  async (requestId, { rejectWithValue }) => {
+    try {
+      const comments = await getRequestCommentsApi(requestId);
+      return { requestId: String(requestId), comments };
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Failed to load comments.'));
+    }
+  },
+);
+
+export const addRequestComment = createAsyncThunk(
+  'requests/addRequestComment',
+  async ({ requestId, content }, { rejectWithValue }) => {
+    try {
+      const comment = await addRequestCommentApi(requestId, content);
+      return { requestId: String(requestId), comment };
+    } catch (error) {
+      return rejectWithValue(extractApiError(error, 'Failed to post comment.'));
+    }
+  },
+);
+
 const initialState = {
   items: [],
   historicalCategories: [],
@@ -143,6 +169,13 @@ const initialState = {
   createError: null,
   createFieldErrors: {},
   successMessage: null,
+  comments: [],
+  commentsRequestId: null,
+  commentsLoading: false,
+  commentsError: null,
+  addingComment: false,
+  commentSubmitError: null,
+  commentFieldErrors: {},
 };
 
 const requestsSlice = createSlice({
@@ -165,6 +198,19 @@ const requestsSlice = createSlice({
     clearCreateErrors(state) {
       state.createError = null;
       state.createFieldErrors = {};
+    },
+    clearComments(state) {
+      state.comments = [];
+      state.commentsRequestId = null;
+      state.commentsLoading = false;
+      state.commentsError = null;
+      state.addingComment = false;
+      state.commentSubmitError = null;
+      state.commentFieldErrors = {};
+    },
+    clearCommentErrors(state) {
+      state.commentSubmitError = null;
+      state.commentFieldErrors = {};
     },
   },
   extraReducers: (builder) => {
@@ -235,6 +281,41 @@ const requestsSlice = createSlice({
         delete state.updatingIds[action.meta.arg.id];
         state.error = action.payload?.message || 'Failed to update request status.';
       })
+      .addCase(fetchRequestComments.pending, (state, action) => {
+        state.commentsLoading = true;
+        state.commentsError = null;
+        state.commentsRequestId = String(action.meta.arg);
+      })
+      .addCase(fetchRequestComments.fulfilled, (state, action) => {
+        if (state.commentsRequestId !== action.payload.requestId) {
+          return;
+        }
+        state.commentsLoading = false;
+        state.comments = action.payload.comments;
+      })
+      .addCase(fetchRequestComments.rejected, (state, action) => {
+        if (state.commentsRequestId !== String(action.meta.arg)) {
+          return;
+        }
+        state.commentsLoading = false;
+        state.commentsError = action.payload?.message || 'Failed to load comments.';
+      })
+      .addCase(addRequestComment.pending, (state) => {
+        state.addingComment = true;
+        state.commentSubmitError = null;
+        state.commentFieldErrors = {};
+      })
+      .addCase(addRequestComment.fulfilled, (state, action) => {
+        state.addingComment = false;
+        if (state.commentsRequestId === action.payload.requestId) {
+          state.comments.push(action.payload.comment);
+        }
+      })
+      .addCase(addRequestComment.rejected, (state, action) => {
+        state.addingComment = false;
+        state.commentSubmitError = action.payload?.message || 'Failed to post comment.';
+        state.commentFieldErrors = action.payload?.fieldErrors || {};
+      })
       .addCase(logout, () => initialState)
       .addCase(expireSession, () => initialState);
   },
@@ -246,5 +327,7 @@ export const {
   setSearchQuery,
   clearMessages,
   clearCreateErrors,
+  clearComments,
+  clearCommentErrors,
 } = requestsSlice.actions;
 export default requestsSlice.reducer;

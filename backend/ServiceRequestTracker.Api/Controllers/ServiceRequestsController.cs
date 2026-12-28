@@ -234,6 +234,105 @@ public class ServiceRequestsController : ControllerBase
         };
     }
 
+    [HttpGet("{id:int}/comments")]
+    [ProducesResponseType(typeof(IReadOnlyList<RequestCommentResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<IReadOnlyList<RequestCommentResponseDto>>> GetComments(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Unauthorized(new ProblemDetails
+            {
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Unauthorized",
+                Detail = "Authentication is required to view comments."
+            });
+        }
+
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var result = await _service.GetCommentsAsync(id, userId, isAdmin, cancellationToken);
+
+        return result.Status switch
+        {
+            ServiceResultStatus.Success => Ok(result.Data),
+            ServiceResultStatus.NotFound => NotFound(new ProblemDetails
+            {
+                Status = StatusCodes.Status404NotFound,
+                Title = "Not Found",
+                Detail = result.ErrorMessage
+            }),
+            ServiceResultStatus.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Status = StatusCodes.Status403Forbidden,
+                Title = "Forbidden",
+                Detail = result.ErrorMessage
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
+    }
+
+    [HttpPost("{id:int}/comments")]
+    [ProducesResponseType(typeof(RequestCommentResponseDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<RequestCommentResponseDto>> AddComment(
+        int id,
+        [FromBody] CreateRequestCommentDto dto,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Unauthorized(new ProblemDetails
+            {
+                Status = StatusCodes.Status401Unauthorized,
+                Title = "Unauthorized",
+                Detail = "Authentication is required to post a comment."
+            });
+        }
+
+        var isAdmin = User.IsInRole(Roles.Admin);
+        var result = await _service.AddCommentAsync(id, dto, userId, isAdmin, cancellationToken);
+
+        return result.Status switch
+        {
+            ServiceResultStatus.Success => CreatedAtAction(
+                nameof(GetComments),
+                new { id },
+                result.Data),
+            ServiceResultStatus.ValidationError => BadRequest(new ValidationProblemDetails(
+                new Dictionary<string, string[]>
+                {
+                    ["content"] = [result.ErrorMessage!]
+                })
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "One or more validation errors occurred.",
+                Detail = result.ErrorMessage
+            }),
+            ServiceResultStatus.NotFound => NotFound(new ProblemDetails
+            {
+                Status = StatusCodes.Status404NotFound,
+                Title = "Not Found",
+                Detail = result.ErrorMessage
+            }),
+            ServiceResultStatus.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Status = StatusCodes.Status403Forbidden,
+                Title = "Forbidden",
+                Detail = result.ErrorMessage
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
+    }
+
     private static bool TryParseStrictStatus(string? value, out RequestStatus status)
     {
         status = default;

@@ -49,4 +49,17 @@ public interface IServiceRequestService
         int id,
         RequestStatus newStatus,
         CancellationToken cancellationToken = default);
+
+    Task<ServiceResult<IReadOnlyList<RequestCommentResponseDto>>> GetCommentsAsync(
+        int requestId,
+        string currentUserId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default);
+
+    Task<ServiceResult<RequestCommentResponseDto>> AddCommentAsync(
+        int requestId,
+        CreateRequestCommentDto dto,
+        string currentUserId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default);
 }

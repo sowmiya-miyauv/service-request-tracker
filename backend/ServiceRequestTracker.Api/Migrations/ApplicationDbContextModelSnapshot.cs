@@ -261,6 +261,39 @@ namespace ServiceRequestTracker.Api.Migrations
                     b.ToTable("request_categories", (string)null);
                 });
 
+            modelBuilder.Entity("ServiceRequestTracker.Api.Models.RequestComment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("varchar(2000)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("ServiceRequestId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("ServiceRequestId", "CreatedAt", "Id");
+
+                    b.ToTable("request_comments", (string)null);
+                });
+
             modelBuilder.Entity("ServiceRequestTracker.Api.Models.ServiceRequest", b =>
                 {
                     b.Property<int>("Id")
@@ -387,6 +420,25 @@ namespace ServiceRequestTracker.Api.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ServiceRequestTracker.Api.Models.RequestComment", b =>
+                {
+                    b.HasOne("ServiceRequestTracker.Api.Models.ServiceRequest", "ServiceRequest")
+                        .WithMany("Comments")
+                        .HasForeignKey("ServiceRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ServiceRequestTracker.Api.Models.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ServiceRequest");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("ServiceRequestTracker.Api.Models.ServiceRequest", b =>
                 {
                     b.HasOne("ServiceRequestTracker.Api.Models.RequestCategory", "Category")
@@ -408,6 +460,11 @@ namespace ServiceRequestTracker.Api.Migrations
             modelBuilder.Entity("ServiceRequestTracker.Api.Models.RequestCategory", b =>
                 {
                     b.Navigation("ServiceRequests");
+                });
+
+            modelBuilder.Entity("ServiceRequestTracker.Api.Models.ServiceRequest", b =>
+                {
+                    b.Navigation("Comments");
                 });
 #pragma warning restore 612, 618
         }

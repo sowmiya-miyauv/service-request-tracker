@@ -39,3 +39,13 @@ export async function updateRequestStatus(id, status) {
   const response = await apiClient.patch(`/requests/${id}/status`, { status });
   return response.data;
 }
+
+export async function getRequestComments(requestId) {
+  const response = await apiClient.get(`/requests/${requestId}/comments`);
+  return response.data;
+}
+
+export async function addRequestComment(requestId, content) {
+  const response = await apiClient.post(`/requests/${requestId}/comments`, { content });
+  return response.data;
+}

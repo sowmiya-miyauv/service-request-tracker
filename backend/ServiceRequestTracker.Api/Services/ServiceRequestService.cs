@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using ServiceRequestTracker.Api.Constants;
 using ServiceRequestTracker.Api.Data;
 using ServiceRequestTracker.Api.DTOs;
 using ServiceRequestTracker.Api.Enums;
@@ -279,6 +280,156 @@ public class ServiceRequestService : IServiceRequestService
 
         return ServiceResult<ServiceRequestResponseDto>.Success(
             MapToResponseDto(entity, entity.CreatedByUser?.FullName, entity.CreatedByUser?.Email, entity.Category.Name));
+    }
+
+    public async Task<ServiceResult<IReadOnlyList<RequestCommentResponseDto>>> GetCommentsAsync(
+        int requestId,
+        string currentUserId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default)
+    {
+        var request = await _dbContext.ServiceRequests
+            .AsNoTracking()
+            .Where(r => r.Id == requestId)
+            .Select(r => new { r.Id, r.CreatedByUserId })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (request is null)
+        {
+            return ServiceResult<IReadOnlyList<RequestCommentResponseDto>>.NotFound(NotFoundMessage);
+        }
+
+        if (!isAdmin && !string.Equals(request.CreatedByUserId, currentUserId, StringComparison.Ordinal))
+        {
+            return ServiceResult<IReadOnlyList<RequestCommentResponseDto>>.Forbidden(ForbiddenMessage);
+        }
+
+        var comments = await _dbContext.RequestComments
+            .AsNoTracking()
+            .Where(c => c.ServiceRequestId == requestId)
+            .OrderBy(c => c.CreatedAt)
+            .ThenBy(c => c.Id)
+            .Select(c => new RequestCommentResponseDto
+            {
+                Id = c.Id,
+                ServiceRequestId = c.ServiceRequestId,
+                UserId = c.UserId,
+                UserName = c.User.FullName,
+                Content = c.Content,
+                CreatedAt = c.CreatedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        if (comments.Count > 0)
+        {
+            var userIds = comments.Select(c => c.UserId).Distinct().ToList();
+            var roleRows = await _dbContext.UserRoles
+                .AsNoTracking()
+                .Where(ur => userIds.Contains(ur.UserId))
+                .Join(
+                    _dbContext.Roles.AsNoTracking(),
+                    ur => ur.RoleId,
+                    r => r.Id,
+                    (ur, r) => new { ur.UserId, RoleName = r.Name })
+                .ToListAsync(cancellationToken);
+
+            var rolesByUserId = roleRows
+                .Where(r => !string.IsNullOrWhiteSpace(r.RoleName))
+                .GroupBy(r => r.UserId, StringComparer.Ordinal)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(x => x.RoleName!)
+                        .OrderByDescending(name => string.Equals(name, Roles.Admin, StringComparison.OrdinalIgnoreCase))
+                        .First(),
+                    StringComparer.Ordinal);
+
+            foreach (var comment in comments)
+            {
+                comment.UserRole = rolesByUserId.TryGetValue(comment.UserId, out var roleName)
+                    ? roleName
+                    : string.Empty;
+            }
+        }
+
+        return ServiceResult<IReadOnlyList<RequestCommentResponseDto>>.Success(comments);
+    }
+
+    public async Task<ServiceResult<RequestCommentResponseDto>> AddCommentAsync(
+        int requestId,
+        CreateRequestCommentDto dto,
+        string currentUserId,
+        bool isAdmin,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Content))
+        {
+            return ServiceResult<RequestCommentResponseDto>.Invalid("Comment content is required.");
+        }
+
+        var trimmedContent = dto.Content.Trim();
+        if (trimmedContent.Length > CreateRequestCommentDto.MaxContentLength)
+        {
+            return ServiceResult<RequestCommentResponseDto>.Invalid(
+                $"Comment cannot exceed {CreateRequestCommentDto.MaxContentLength} characters.");
+        }
+
+        var request = await _dbContext.ServiceRequests
+            .AsNoTracking()
+            .Where(r => r.Id == requestId)
+            .Select(r => new { r.Id, r.CreatedByUserId })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (request is null)
+        {
+            return ServiceResult<RequestCommentResponseDto>.NotFound(NotFoundMessage);
+        }
+
+        if (!isAdmin && !string.Equals(request.CreatedByUserId, currentUserId, StringComparison.Ordinal))
+        {
+            return ServiceResult<RequestCommentResponseDto>.Forbidden(ForbiddenMessage);
+        }
+
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        var comment = new RequestComment
+        {
+            ServiceRequestId = requestId,
+            UserId = currentUserId,
+            Content = trimmedContent,
+            CreatedAt = now
+        };
+
+        _dbContext.RequestComments.Add(comment);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+
+        var authorName = await _dbContext.Users
+            .AsNoTracking()
+            .Where(u => u.Id == currentUserId)
+            .Select(u => u.FullName)
+            .FirstOrDefaultAsync(cancellationToken) ?? string.Empty;
+
+        var authorRole = await _dbContext.UserRoles
+            .AsNoTracking()
+            .Where(ur => ur.UserId == currentUserId)
+            .Join(
+                _dbContext.Roles.AsNoTracking(),
+                ur => ur.RoleId,
+                r => r.Id,
+                (_, r) => r.Name)
+            .Where(name => name != null)
+            .OrderByDescending(name => name == Roles.Admin)
+            .FirstOrDefaultAsync(cancellationToken)
+            ?? (isAdmin ? Roles.Admin : Roles.Employee);
+
+        return ServiceResult<RequestCommentResponseDto>.Success(new RequestCommentResponseDto
+        {
+            Id = comment.Id,
+            ServiceRequestId = comment.ServiceRequestId,
+            UserId = comment.UserId,
+            UserName = authorName,
+            UserRole = authorRole,
+            Content = comment.Content,
+            CreatedAt = comment.CreatedAt
+        });
     }
 
     private static bool IsTransientConcurrencyException(Exception exception)

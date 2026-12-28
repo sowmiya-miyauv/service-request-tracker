@@ -20,4 +20,6 @@ public class ServiceRequest
 
     public int CategoryId { get; set; }
     public RequestCategory Category { get; set; } = null!;
+
+    public ICollection<RequestComment> Comments { get; set; } = new List<RequestComment>();
 }

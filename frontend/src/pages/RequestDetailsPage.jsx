@@ -6,9 +6,14 @@ import Header from '../components/Header';
 import PriorityBadge from '../components/PriorityBadge';
 import StatusBadge from '../components/StatusBadge';
 import ErrorMessage from '../components/ErrorMessage';
+import RequestComments from '../components/RequestComments';
 import { logout } from '../features/auth/authSlice';
 import {
+  addRequestComment,
+  clearCommentErrors,
+  clearComments,
   clearMessages,
+  fetchRequestComments,
   updateServiceRequestStatus,
 } from '../features/requests/requestsSlice';
 import { extractApiError, getRequestById } from '../services/requestApi';
@@ -33,7 +38,17 @@ export default function RequestDetailsPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth);
-  const { updatingIds, successMessage, error: sliceError } = useSelector((state) => state.requests);
+  const {
+    updatingIds,
+    successMessage,
+    error: sliceError,
+    comments,
+    commentsLoading,
+    commentsError,
+    addingComment,
+    commentSubmitError,
+    commentFieldErrors,
+  } = useSelector((state) => state.requests);
 
   const [request, setRequest] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -49,6 +64,7 @@ export default function RequestDetailsPage() {
     try {
       const data = await getRequestById(id);
       setRequest(data);
+      dispatch(fetchRequestComments(data.id));
     } catch (error) {
       const parsed = extractApiError(error, 'Failed to load service request details.');
       setLoadError(parsed.message);
@@ -62,6 +78,7 @@ export default function RequestDetailsPage() {
     loadRequest();
     return () => {
       dispatch(clearMessages());
+      dispatch(clearComments());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -96,6 +113,12 @@ export default function RequestDetailsPage() {
     if (updateServiceRequestStatus.fulfilled.match(result)) {
       setRequest(result.payload);
     }
+  };
+
+  const handleAddComment = async (content) => {
+    if (!request) return false;
+    const result = await dispatch(addRequestComment({ requestId: request.id, content }));
+    return addRequestComment.fulfilled.match(result);
   };
 
   const handleLogout = () => {
@@ -274,6 +297,20 @@ export default function RequestDetailsPage() {
             </div>
           </article>
         ) : null}
+
+        {!loading && request && (
+          <RequestComments
+            comments={comments}
+            loading={commentsLoading}
+            error={commentsError}
+            onRetry={() => dispatch(fetchRequestComments(request.id))}
+            onSubmit={handleAddComment}
+            submitting={addingComment}
+            submitError={commentSubmitError}
+            submitFieldErrors={commentFieldErrors}
+            onClearSubmitError={() => dispatch(clearCommentErrors())}
+          />
+        )}
       </main>
     </div>
   );
